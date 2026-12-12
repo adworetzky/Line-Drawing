@@ -368,9 +368,7 @@
         if (keptDrawing) {
             updateLayers();
             updateStats();
-            showNotice(
-                'Drawing kept at the new DPI. Press Generate to trace it again in more detail.'
-            );
+            showNotice('Drawing kept. Press Generate to trace again at this DPI.');
         } else {
             // Show source image overlay by default (toggle button starts active)
             $('c-input').classList.remove('hide-source');
@@ -380,27 +378,22 @@
         applyBackground();
     }
 
-    // Scale every item of the drawing about the sheet's top-left corner, line widths
-    // included, so it looks the same on the page at a new DPI.
+    // Scale the drawing about the sheet's top-left corner so it covers the same part of
+    // the page at a new DPI. Line widths stay as set, like a fresh Generate.
     function scaleDrawing(f) {
         if (!f || f === 1) return;
-        var layer = paper.project.activeLayer;
         var origin = new paper.Point(0, 0);
-        layer.children.forEach(function (item) {
+        paper.project.activeLayer.children.forEach(function (item) {
+            var widths = item
+                .getItems({ class: paper.Path })
+                .map(function (p) {
+                    return [p, p.strokeWidth];
+                });
             item.scale(f, origin);
-        });
-        layer
-            .getItems({
-                match: function (item) {
-                    return (
-                        item instanceof paper.PathItem &&
-                        !(item.parent instanceof paper.CompoundPath)
-                    );
-                }
-            })
-            .forEach(function (item) {
-                if (item.strokeWidth) item.strokeWidth *= f;
+            widths.forEach(function (pw) {
+                pw[0].strokeWidth = pw[1];
             });
+        });
     }
 
     // ── Background Removal (lazy-loaded) ──
