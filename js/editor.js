@@ -18,6 +18,8 @@ const Editor = (function () {
     // Zoom state
     let zoomLevel = 1;
     const MIN_ZOOM = 0.1;
+    // Size of the sheet in project units; the canvas element can be smaller on screen.
+    let artboard = null;
     const MAX_ZOOM = 10;
 
     // Callbacks
@@ -25,6 +27,11 @@ const Editor = (function () {
     let onHistoryChange = null;
     let onZoomChange = null;
     let onRestore = null;
+
+    function artboardCenter() {
+        const size = artboard || paper.view.viewSize;
+        return new paper.Point(size.width / 2, size.height / 2);
+    }
 
     // Snapshots use Paper's JSON format, which round-trips groups, names, stroke
     // widths and visibility exactly. (SVG round-trips wrapped everything in an
@@ -441,9 +448,8 @@ const Editor = (function () {
             const oldZoom = zoomLevel;
             zoomLevel = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoomLevel * factor));
 
-            // Calculate the canvas center (artboard center)
-            const canvas = paper.view.element;
-            const canvasCenter = new paper.Point(canvas.width / 2, canvas.height / 2);
+            // Calculate the artboard center
+            const canvasCenter = artboardCenter();
 
             // Zoom while keeping canvas center in view
             const beta = oldZoom / zoomLevel;
@@ -468,18 +474,13 @@ const Editor = (function () {
 
             // If there's no content, fit to canvas size
             if (!bounds || bounds.width === 0) {
-                // Get canvas dimensions from the canvas element
-                const canvas = view.element;
-                const canvasArea = document.getElementById('canvas-area');
-                if (canvasArea) {
-                    const areaW = canvasArea.clientWidth - 40;
-                    const areaH = canvasArea.clientHeight - 40;
-                    const zw = areaW / canvas.width;
-                    const zh = areaH / canvas.height;
-                    zoomLevel = Math.min(zw, zh, 1);
-                    view.zoom = zoomLevel;
-                    view.center = new paper.Point(canvas.width / 2, canvas.height / 2);
-                }
+                const size = artboard || view.viewSize;
+                zoomLevel = Math.min(
+                    view.viewSize.width / size.width,
+                    view.viewSize.height / size.height
+                );
+                view.zoom = zoomLevel;
+                view.center = artboardCenter();
             } else {
                 // Fit to content bounds
                 const zw = view.viewSize.width / bounds.width;
@@ -489,6 +490,10 @@ const Editor = (function () {
                 view.center = bounds.center;
             }
             if (onZoomChange) onZoomChange(zoomLevel);
+        },
+
+        setArtboardSize: function (w, h) {
+            artboard = new paper.Size(w, h);
         },
 
         get zoomLevel() {

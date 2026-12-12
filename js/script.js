@@ -9,6 +9,8 @@
     let imageLoaded = false;
     let processing = false;
     let lastRenderResult = null;
+    // Size and DPI of the sheet the canvas was last set up for.
+    let canvasDim = null;
     let autoGenTimer = null;
     let autoGenDelay = 300; // Adaptive delay for auto-generate
     let contentRect = null; // Area of the canvas covered by the photo, inside the margin
@@ -247,11 +249,13 @@
     }
 
     // ── Canvas setup (called on load AND on dimension/margin changes) ──
-    function setupCanvas() {
+    function setupCanvas(opts) {
         var img = $('source-img');
         if (!img.naturalWidth) return;
 
         var dim = getCanvasDimensions();
+        var prevDim = canvasDim;
+        var keptDrawing = false;
 
         // Draw to input canvas with selected fit mode
         var cInput = $('c-input');
@@ -325,18 +329,25 @@
             paper.setup(cOutput);
             paperReady = true;
         } else {
-            paper.project.activeLayer.removeChildren();
-            paper.view.viewSize = new paper.Size(dim.widthPx, dim.heightPx);
-            cOutput.style.width = dim.widthPx + 'px';
-            cOutput.style.height = dim.heightPx + 'px';
-            lastRenderResult = null;
-            $('layer-list').innerHTML = '';
+            var layer = paper.project.activeLayer;
+            var hasDrawing = layer.children.length > 0;
+            if (opts && opts.keepDrawing && hasDrawing && prevDim) {
+                // A DPI change only changes the pixel scale, so keep the drawing and
+                // resize it to the new scale instead of wiping it.
+                scaleDrawing(dim.dpi / prevDim.dpi);
+                keptDrawing = true;
+            } else {
+                layer.removeChildren();
+                lastRenderResult = null;
+                $('layer-list').innerHTML = '';
+            }
+            // Saved undo steps are at the old size, so they no longer fit.
+            if (hasDrawing && Editor.initialized) Editor.clearHistory();
         }
+        canvasDim = dim;
 
-        // Ensure canvas wrapper has explicit size and maintains aspect ratio
+        // Keep the wrapper's aspect ratio; fitCanvasToView sets its on-screen size.
         var wrapper = $('canvas-wrapper');
-        wrapper.style.width = dim.widthPx + 'px';
-        wrapper.style.height = dim.heightPx + 'px';
         var aspectRatio = dim.widthPx / dim.heightPx;
         wrapper.style.aspectRatio = aspectRatio.toFixed(4);
 
@@ -354,11 +365,42 @@
 
         $('btn-generate').disabled = false;
 
-        // Show source image overlay by default (toggle button starts active)
-        $('c-input').classList.remove('hide-source');
-        $('btn-toggle-source').classList.add('active');
+        if (keptDrawing) {
+            updateLayers();
+            updateStats();
+            showNotice(
+                'Drawing kept at the new DPI. Press Generate to trace it again in more detail.'
+            );
+        } else {
+            // Show source image overlay by default (toggle button starts active)
+            $('c-input').classList.remove('hide-source');
+            $('btn-toggle-source').classList.add('active');
+        }
 
         applyBackground();
+    }
+
+    // Scale every item of the drawing about the sheet's top-left corner, line widths
+    // included, so it looks the same on the page at a new DPI.
+    function scaleDrawing(f) {
+        if (!f || f === 1) return;
+        var layer = paper.project.activeLayer;
+        var origin = new paper.Point(0, 0);
+        layer.children.forEach(function (item) {
+            item.scale(f, origin);
+        });
+        layer
+            .getItems({
+                match: function (item) {
+                    return (
+                        item instanceof paper.PathItem &&
+                        !(item.parent instanceof paper.CompoundPath)
+                    );
+                }
+            })
+            .forEach(function (item) {
+                if (item.strokeWidth) item.strokeWidth *= f;
+            });
     }
 
     // ── Background Removal (lazy-loaded) ──
@@ -426,27 +468,31 @@
     function fitCanvasToView() {
         const wrapper = $('canvas-wrapper');
         const area = $('canvas-area');
-        if (!wrapper || !area) return;
+        if (!wrapper || !area || !paperReady || !canvasDim) return;
 
-        // Remove CSS scaling - let Paper.js handle all zoom
+        var dim = canvasDim;
         wrapper.style.transform = 'none';
-        wrapper.style.transformOrigin = 'center center';
 
-        // Use Paper.js zoom to fit the canvas to the view
-        if (Editor.initialized && paper.project.activeLayer) {
-            const areaW = area.clientWidth - 40;
-            const areaH = area.clientHeight - 40;
-            var dim = getCanvasDimensions();
+        // Show the whole sheet at a size that fits the screen. The canvases keep their
+        // full pixel size for tracing and export; only their on-screen size shrinks.
+        var areaW = area.clientWidth - 40;
+        var areaH = area.clientHeight - 40;
+        var k = Math.min(1, areaW / dim.widthPx, areaH / dim.heightPx);
+        if (!(k > 0)) k = 1;
+        var w = Math.max(1, Math.round(dim.widthPx * k));
+        var h = Math.max(1, Math.round(dim.heightPx * k));
 
-            // Calculate zoom level to fit canvas in viewport
-            const zoomX = areaW / dim.widthPx;
-            const zoomY = areaH / dim.heightPx;
-            const zoom = Math.min(zoomX, zoomY, 1);
+        ['canvas-wrapper', 'c-input', 'c-output'].forEach(function (id) {
+            $(id).style.width = w + 'px';
+            $(id).style.height = h + 'px';
+        });
+        paper.view.viewSize = new paper.Size(w, h);
 
-            Editor.zoomTo(zoom);
-            // Center the view
-            paper.view.center = new paper.Point(dim.widthPx / 2, dim.heightPx / 2);
+        if (Editor.initialized) {
+            Editor.setArtboardSize(dim.widthPx, dim.heightPx);
+            Editor.zoomTo(w / dim.widthPx);
         }
+        paper.view.center = new paper.Point(dim.widthPx / 2, dim.heightPx / 2);
     }
 
     // ── Background handling ──
@@ -1841,7 +1887,10 @@
             reloadIfNeeded();
         });
 
-        dpi.addEventListener('change', reloadIfNeeded);
+        dpi.addEventListener('change', function () {
+            updatePixelReadout();
+            if (imageLoaded) setupCanvas({ keepDrawing: true });
+        });
 
         // Margin change reloads image to re-draw with updated inset
         $('opt-margin').addEventListener('change', reloadIfNeeded);

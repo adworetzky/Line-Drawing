@@ -1674,6 +1674,9 @@ input[type='color']::-webkit-color-swatch {
 @media (max-width: 768px) {
     :root {
         --sidebar-w: 300px;
+        /* The toolbar wraps into two rows so every button stays on screen */
+        --toolbar-row-h: 50px;
+        --toolbar-h: calc(var(--toolbar-row-h) * 2);
     }
 
     /* Prevent text selection on mobile */
@@ -1681,7 +1684,18 @@ input[type='color']::-webkit-color-swatch {
         -webkit-tap-highlight-color: transparent;
     }
 
-    /* Toolbar */
+    /* Toolbar: tools on the first row, generate and exports on the second */
+    #toolbar {
+        flex-wrap: wrap;
+        padding: 0 10px;
+        column-gap: 8px;
+        row-gap: 0;
+    }
+    .toolbar-left,
+    .toolbar-center,
+    .toolbar-right {
+        height: var(--toolbar-row-h);
+    }
     .sidebar-toggle {
         display: flex;
     }
@@ -1695,12 +1709,28 @@ input[type='color']::-webkit-color-swatch {
     .toolbar-right {
         min-width: auto;
         gap: 4px;
+        flex-basis: 100%;
+        justify-content: flex-start;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+    #btn-export-png {
+        margin-left: auto;
     }
     .toolbar-center {
         display: flex;
         gap: 2px;
+        min-width: 0;
+        justify-content: flex-start;
         overflow-x: auto;
         -webkit-overflow-scrolling: touch;
+    }
+    /* Auto margins center the tools but still let them scroll if space runs out */
+    .toolbar-center > .tool-group:first-child {
+        margin-left: auto;
+    }
+    .toolbar-center > .tool-group:last-child {
+        margin-right: auto;
     }
     /* Hide less critical groups on mobile to save space */
     .toolbar-center .toolbar-separator {
@@ -1821,17 +1851,24 @@ input[type='color']::-webkit-color-swatch {
     }
 }
 
-/* === Small mobile === */
-@media (max-width: 480px) {
-    .export-btn:not(.primary) {
-        display: none;
-    }
+/* Hide the title when it would crowd out the tools */
+@media (max-width: 680px) {
     .app-title {
         display: none;
     }
+}
+
+/* === Small mobile === */
+@media (max-width: 480px) {
+    /* Compact export buttons so all four fit on a phone */
+    .export-btn {
+        padding: 8px 6px;
+        font-size: 11px;
+        letter-spacing: 1px;
+    }
     :root {
         --sidebar-w: 100vw;
-        --toolbar-h: 52px; /* Slightly smaller on small screens */
+        --toolbar-row-h: 52px;
     }
     #sidebar-left {
         width: 100vw;
