@@ -2244,7 +2244,7 @@
         // Save current preset button
         var saveBtn = document.createElement('button');
         saveBtn.className = 'preset-btn save-preset-btn';
-        saveBtn.textContent = '+ Save Current';
+        saveBtn.textContent = '+ Save current';
         saveBtn.onclick = saveCurrentPreset;
         container.appendChild(saveBtn);
     }
