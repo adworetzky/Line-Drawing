@@ -1,294 +1,164 @@
 /**
  * LineRender — Processing pipeline for image → contour → line drawing.
- * Supports multiple simplification algorithms, smoothing types, and GPU acceleration.
+ *
+ * Pipeline (all modes): extract point arrays → split at the image/margin border →
+ * simplify → order for the plotter (nearest neighbour, reversing open paths and
+ * rotating closed ones) → build Paper.js paths → smooth.
+ *
+ * Working on plain point arrays until the very end keeps everything fast and
+ * avoids Paper.js boolean operations, which were the source of stray border lines.
  */
 const LineRender = (function () {
     'use strict';
 
-    /**
-     * Generate single-line blind contour drawing.
-     * One continuous path, no pen lifts, traces major edges intelligently.
-     * Uses a dominant threshold level to extract meaningful contours, then chains them.
-     */
-    function renderBlindContour(options) {
-        var inputCanvas = options.inputCanvas;
-        var threshLow = options.threshLow;
-        var threshHigh = options.threshHigh;
-        var minPoints = options.minPoints;
-        var edgeMethod = options.edgeMethod;
-        var simplifyMethod = options.simplifyMethod;
-        var tolerance = options.tolerance;
-        var strokeColor = options.strokeColor || '#000000';
-        var strokeWidth = options.strokeWidth || 1;
-        var onProgress = options.onProgress;
+    // ── Small geometry helpers ──
 
-        return new Promise(function (resolve) {
-            var t0 = performance.now();
-            paper.project.clear();
+    function contentRectOf(options) {
+        var c = options.inputCanvas;
+        var r = options.contentRect;
+        if (r && r.w > 0 && r.h > 0) return r;
+        var m = (options.margin || 0) * (options.dpi || 96);
+        return { x: m, y: m, w: c.width - 2 * m, h: c.height - 2 * m };
+    }
 
-            if (onProgress) onProgress(10);
+    function dist2(a, b) {
+        var dx = a[0] - b[0];
+        var dy = a[1] - b[1];
+        return dx * dx + dy * dy;
+    }
 
-            // Convert to grayscale
-            var src = cv.imread(inputCanvas);
-            var gray = new cv.Mat();
-            cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY, 0);
-            src.delete();
+    function polyLength(pts, closed) {
+        var len = 0;
+        for (var i = 1; i < pts.length; i++) len += Math.sqrt(dist2(pts[i - 1], pts[i]));
+        if (closed && pts.length > 2) len += Math.sqrt(dist2(pts[pts.length - 1], pts[0]));
+        return len;
+    }
 
-            if (onProgress) onProgress(20);
-
-            // Extract contours from a single dominant threshold (midpoint between low and high)
-            // This gives a balanced set of major edges without mixing different detail levels
-            var dominantThresh = (threshLow + threshHigh) / 2;
-            var rawContours = extractContoursFromGray(gray, dominantThresh, minPoints, edgeMethod);
-
-            gray.delete();
-
-            if (onProgress) onProgress(40);
-
-            // Sort contours by size (area), largest first - this preserves natural ordering
-            rawContours.sort(function (a, b) {
-                var areaA = 0,
-                    areaB = 0;
-                for (var i = 0; i < a.length; i++) {
-                    var next = (i + 1) % a.length;
-                    areaA += (a[next][0] - a[i][0]) * (a[next][1] + a[i][1]);
-                }
-                for (var i = 0; i < b.length; i++) {
-                    var next = (i + 1) % b.length;
-                    areaB += (b[next][0] - b[i][0]) * (b[next][1] + b[i][1]);
-                }
-                return Math.abs(areaB) - Math.abs(areaA); // Largest first
-            });
-
-            if (onProgress) onProgress(50);
-
-            // Simplify each contour
-            var simplified = rawContours.map(function (pts) {
-                return simplifyPoints(pts, simplifyMethod, tolerance);
-            });
-
-            if (onProgress) onProgress(60);
-
-            // Convert contours to Paper.js paths and chain them as one continuous line
-            var contourPaths = [];
-            simplified.forEach(function (pts) {
-                if (pts.length >= 2) {
-                    var paperPts = pts.map(function (pt) {
-                        return new paper.Point(pt[0], pt[1]);
-                    });
-                    contourPaths.push(paperPts);
-                }
-            });
-
-            if (contourPaths.length === 0) {
-                resolve({
-                    groups: [],
-                    totalPaths: 0,
-                    totalPoints: 0,
-                    renderTimeMs: Math.round(performance.now() - t0)
-                });
-                return;
-            }
-
-            // Build one continuous path by chaining contours efficiently
-            var path = new paper.Path();
-            path.strokeColor = strokeColor;
-            path.strokeWidth = strokeWidth;
-            path.strokeScaling = false;
-            path.strokeCap = 'round';
-            path.strokeJoin = 'round';
-
-            // Start with the first (largest) contour
-            var currentPathIdx = 0;
-            var isReversed = false;
-            contourPaths[currentPathIdx].forEach(function (pt) {
-                path.add(pt);
-            });
-            var usedPaths = [true];
-            for (var u = 1; u < contourPaths.length; u++) usedPaths.push(false);
-
-            var lastPt = path.lastSegment.point;
-
-            // Chain remaining contours by finding nearest endpoint
-            for (var chain = 1; chain < contourPaths.length; chain++) {
-                var bestIdx = -1;
-                var bestDist = Infinity;
-                var bestReverse = false;
-
-                for (var i = 0; i < contourPaths.length; i++) {
-                    if (usedPaths[i]) continue;
-
-                    var contourPts = contourPaths[i];
-                    var startPt = contourPts[0];
-                    var endPt = contourPts[contourPts.length - 1];
-
-                    // Check distance to start point
-                    var dStart = lastPt.getDistance(startPt);
-                    if (dStart < bestDist) {
-                        bestDist = dStart;
-                        bestIdx = i;
-                        bestReverse = false;
-                    }
-
-                    // Check distance to end point
-                    var dEnd = lastPt.getDistance(endPt);
-                    if (dEnd < bestDist) {
-                        bestDist = dEnd;
-                        bestIdx = i;
-                        bestReverse = true;
-                    }
-                }
-
-                if (bestIdx !== -1) {
-                    usedPaths[bestIdx] = true;
-                    var pts = contourPaths[bestIdx];
-                    if (bestReverse) {
-                        pts = pts.slice().reverse();
-                    }
-                    pts.forEach(function (pt) {
-                        path.add(pt);
-                    });
-                    lastPt = path.lastSegment.point;
-                }
-
-                if (chain % 10 === 0 && onProgress) {
-                    onProgress(60 + Math.floor((chain / contourPaths.length) * 20));
-                }
-            }
-
-            if (onProgress) onProgress(85);
-
-            // Smooth the path for organic hand-drawn feel
-            path.smooth({ type: 'catmull-rom', factor: 0.5 });
-
-            // Clip to margins
-            var margin = (options.margin || 0) * (options.dpi || 96);
-            var group = new paper.Group([path]);
-            group.name = 'Blind Contour (Single Line)';
-
-            if (margin > 0) {
-                clipPathsToMargin([group], inputCanvas.width, inputCanvas.height, margin);
-            }
-
-            if (onProgress) onProgress(95);
-
-            paper.view.draw();
-
-            if (onProgress) onProgress(100);
-
-            resolve({
-                groups: [group],
-                totalPaths: 1,
-                totalPoints: path.segments.length,
-                renderTimeMs: Math.round(performance.now() - t0)
-            });
-        });
+    function polyArea(pts) {
+        var a = 0;
+        for (var i = 0, n = pts.length; i < n; i++) {
+            var p = pts[i];
+            var q = pts[(i + 1) % n];
+            a += p[0] * q[1] - q[0] * p[1];
+        }
+        return Math.abs(a) / 2;
     }
 
     /**
-     * Generate stippling (dots) based on image brightness.
-     * Darker areas get more/bigger dots, lighter areas get fewer/smaller dots.
-     * Popular technique for pen plotters.
+     * Split a contour wherever it touches (or leaves) the content rectangle.
+     * Threshold contours of a photo always run along the image edge; those
+     * segments are an artifact of the frame, not part of the drawing.
+     * Returns [{ pts, closed }].
      */
-    function generateStippling(inputCanvas, options) {
-        var dotDensity = options.dotDensity || 5000; // Total number of dots
-        var minDotSize = options.minDotSize || 0.5; // Minimum dot radius
-        var maxDotSize = options.maxDotSize || 3; // Maximum dot radius
-        var distribution = options.distribution || 'weighted'; // 'weighted' or 'uniform'
-
-        var w = inputCanvas.width;
-        var h = inputCanvas.height;
-        var ctx = inputCanvas.getContext('2d');
-        var imageData = ctx.getImageData(0, 0, w, h);
-        var pixels = imageData.data;
-
-        // Build brightness map
-        var brightnessMap = new Float32Array(w * h);
-        for (var i = 0; i < pixels.length; i += 4) {
-            var lum = (pixels[i] * 0.299 + pixels[i + 1] * 0.587 + pixels[i + 2] * 0.114) / 255;
-            brightnessMap[i / 4] = 1 - lum; // Invert: darker = higher value
+    function splitAtBorder(pts, rect, closed, tol) {
+        tol = tol === undefined ? 1.5 : tol;
+        var x0 = rect.x + tol;
+        var y0 = rect.y + tol;
+        var x1 = rect.x + rect.w - tol;
+        var y1 = rect.y + rect.h - tol;
+        var n = pts.length;
+        var inside = new Array(n);
+        var firstOut = -1;
+        for (var i = 0; i < n; i++) {
+            var p = pts[i];
+            inside[i] = p[0] > x0 && p[0] < x1 && p[1] > y0 && p[1] < y1;
+            if (!inside[i] && firstOut < 0) firstOut = i;
         }
+        if (firstOut < 0) return [{ pts: pts, closed: closed }];
 
-        // Generate dots using weighted random sampling
-        var dots = [];
-        for (var n = 0; n < dotDensity; n++) {
-            var x, y, brightness;
-
-            if (distribution === 'weighted') {
-                // Weighted sampling: prefer darker areas
-                var attempts = 0;
-                do {
-                    x = Math.random() * w;
-                    y = Math.random() * h;
-                    var idx = Math.floor(y) * w + Math.floor(x);
-                    brightness = brightnessMap[idx] || 0;
-                    attempts++;
-                } while (Math.random() > brightness && attempts < 5);
+        var runs = [];
+        var run = [];
+        // For closed contours start right after an outside point so runs don't wrap.
+        var start = closed ? firstOut : 0;
+        for (var k = 0; k < n; k++) {
+            var idx = (start + k) % n;
+            if (inside[idx]) {
+                run.push(pts[idx]);
             } else {
-                // Uniform distribution
-                x = Math.random() * w;
-                y = Math.random() * h;
-                var idx2 = Math.floor(y) * w + Math.floor(x);
-                brightness = brightnessMap[idx2] || 0;
+                if (run.length >= 2) runs.push({ pts: run, closed: false });
+                run = [];
             }
-
-            // Dot size based on local brightness
-            var radius = minDotSize + brightness * (maxDotSize - minDotSize);
-
-            dots.push({ x: x, y: y, radius: radius });
         }
-
-        return dots;
+        if (run.length >= 2) runs.push({ pts: run, closed: false });
+        return runs;
     }
 
-    // Reusable temp canvas for GPU contour extraction (avoids DOM allocation per level)
-    var _gpuTempCanvas = null;
-
     /**
-     * Visvalingam-Whyatt simplification: removes points that contribute
-     * the least area, preserving shape fidelity better than RDP for smooth curves.
+     * Canny edges are one pixel wide, so findContours walks each edge out and
+     * back. Collapse those thin loops to a single open stroke so the plotter
+     * doesn't draw every edge twice.
      */
+    function collapseThinLoop(pts) {
+        if (pts.length < 4) return { pts: pts, closed: false };
+        var per = polyLength(pts, true);
+        var area = polyArea(pts);
+        // Average "width" of the loop = 2·area / perimeter. Under ~1.5 px it is a retraced line.
+        if (per === 0 || (2 * area) / per > 1.5) return { pts: pts, closed: true };
+        var a = 0;
+        var best = -1;
+        for (var i = 0; i < pts.length; i++) {
+            var d = dist2(pts[0], pts[i]);
+            if (d > best) {
+                best = d;
+                a = i;
+            }
+        }
+        var b = a;
+        best = -1;
+        for (var j = 0; j < pts.length; j++) {
+            var d2 = dist2(pts[a], pts[j]);
+            if (d2 > best) {
+                best = d2;
+                b = j;
+            }
+        }
+        var out = [];
+        var n = pts.length;
+        for (var k = a; ; k = (k + 1) % n) {
+            out.push(pts[k]);
+            if (k === b) break;
+        }
+        return { pts: out, closed: false };
+    }
+
+    // ── Simplification ──
+
     function triangleArea(p1, p2, p3) {
         return Math.abs((p2[0] - p1[0]) * (p3[1] - p1[1]) - (p3[0] - p1[0]) * (p2[1] - p1[1])) / 2;
     }
 
+    /** Visvalingam-Whyatt: removes points that contribute the least area. */
     function simplifyVisvalingam(points, tolerance) {
         if (points.length <= 3) return points.slice();
-        const minArea = tolerance * tolerance;
-        let pts = points.map((p, i) => ({ x: p[0], y: p[1], idx: i }));
-
-        while (pts.length > 3) {
-            let minIdx = -1;
-            let minVal = Infinity;
-            for (let i = 1; i < pts.length - 1; i++) {
-                const area = triangleArea(
-                    [pts[i - 1].x, pts[i - 1].y],
-                    [pts[i].x, pts[i].y],
-                    [pts[i + 1].x, pts[i + 1].y]
-                );
-                if (area < minVal) {
-                    minVal = area;
-                    minIdx = i;
+        var minArea = tolerance * tolerance;
+        var pts = points.slice();
+        // Bounded passes keep this O(n·passes) instead of O(n²) on long contours.
+        for (var pass = 0; pass < 12 && pts.length > 3; pass++) {
+            var keep = [pts[0]];
+            var removed = false;
+            for (var i = 1; i < pts.length - 1; i++) {
+                if (!removed && triangleArea(keep[keep.length - 1], pts[i], pts[i + 1]) < minArea) {
+                    removed = true;
+                    continue;
                 }
+                removed = false;
+                keep.push(pts[i]);
             }
-            if (minVal >= minArea) break;
-            pts.splice(minIdx, 1);
+            keep.push(pts[pts.length - 1]);
+            if (keep.length === pts.length) break;
+            pts = keep;
         }
-        return pts.map((p) => [p.x, p.y]);
+        return pts;
     }
 
-    /**
-     * Radial distance simplification: removes points that are too close together.
-     */
+    /** Radial distance: drops points closer than the tolerance to the last kept point. */
     function simplifyRadial(points, tolerance) {
         if (points.length <= 2) return points.slice();
-        const sqTol = tolerance * tolerance;
-        const result = [points[0]];
-        let prev = points[0];
-        for (let i = 1; i < points.length; i++) {
-            const dx = points[i][0] - prev[0];
-            const dy = points[i][1] - prev[1];
-            if (dx * dx + dy * dy > sqTol) {
+        var sqTol = tolerance * tolerance;
+        var result = [points[0]];
+        var prev = points[0];
+        for (var i = 1; i < points.length; i++) {
+            if (dist2(points[i], prev) > sqTol) {
                 result.push(points[i]);
                 prev = points[i];
             }
@@ -299,11 +169,8 @@ const LineRender = (function () {
         return result;
     }
 
-    /**
-     * Apply the chosen simplification algorithm.
-     */
     function simplifyPoints(points, method, tolerance) {
-        if (method === 'none' || tolerance <= 0) return points;
+        if (method === 'none' || !(tolerance > 0) || points.length < 3) return points;
         switch (method) {
             case 'visvalingam':
                 return simplifyVisvalingam(points, tolerance);
@@ -311,178 +178,279 @@ const LineRender = (function () {
                 return simplifyRadial(points, tolerance);
             case 'rdp':
             default:
-                return typeof simplify === 'function' ? simplify(points, tolerance) : points;
+                return typeof simplify === 'function' ? simplify(points, tolerance, true) : points;
         }
     }
 
+    // ── Plotter ordering ──
+
     /**
-     * Extract contour point arrays from an OpenCV source mat at a given threshold.
+     * Greedy nearest-neighbour ordering. Open strokes may be reversed and closed
+     * loops are rotated to start at the vertex nearest the pen, which is where
+     * most of the saving comes from. Uses a coarse grid so it stays fast with
+     * thousands of strokes.
      */
-    function extractContours(src, threshValue, minPoints, edgeMethod) {
-        let dst = cv.Mat.zeros(src.rows, src.cols, cv.CV_8UC3);
-        cv.cvtColor(src, dst, cv.COLOR_RGBA2GRAY, 0);
-
-        if (edgeMethod === 'canny') {
-            cv.Canny(dst, dst, threshValue * 0.5, threshValue, 3, false);
-        } else if (edgeMethod === 'adaptive') {
-            cv.adaptiveThreshold(
-                dst,
-                dst,
-                255,
-                cv.ADAPTIVE_THRESH_GAUSSIAN_C,
-                cv.THRESH_BINARY,
-                11,
-                threshValue / 25
-            );
-        } else {
-            cv.threshold(dst, dst, threshValue, 255, cv.THRESH_BINARY);
-        }
-
-        let contours = new cv.MatVector();
-        let hierarchy = new cv.Mat();
-        cv.findContours(dst, contours, hierarchy, cv.RETR_CCOMP, cv.CHAIN_APPROX_SIMPLE);
-
-        let result = [];
-        for (let j = 0; j < contours.size(); j++) {
-            const ci = contours.get(j);
-            if (ci.data32S.length / 2 < minPoints) continue;
-            let pts = [];
-            for (let k = 0; k < ci.data32S.length; k += 2) {
-                pts.push([ci.data32S[k], ci.data32S[k + 1]]);
+    function orderStrokes(strokes, startPt) {
+        var n = strokes.length;
+        if (n < 2) return strokes;
+        var minX = Infinity,
+            minY = Infinity,
+            maxX = -Infinity,
+            maxY = -Infinity;
+        strokes.forEach(function (s) {
+            var a = s.pts[0];
+            if (a[0] < minX) minX = a[0];
+            if (a[1] < minY) minY = a[1];
+            if (a[0] > maxX) maxX = a[0];
+            if (a[1] > maxY) maxY = a[1];
+        });
+        var cell = Math.max(8, Math.sqrt(((maxX - minX + 1) * (maxY - minY + 1)) / n) * 2);
+        var gw = Math.ceil((maxX - minX + 1) / cell) + 1;
+        var gh = Math.ceil((maxY - minY + 1) / cell) + 1;
+        var grid = new Array(gw * gh);
+        var cellOf = function (p) {
+            var cx = Math.max(0, Math.min(gw - 1, Math.floor((p[0] - minX) / cell)));
+            var cy = Math.max(0, Math.min(gh - 1, Math.floor((p[1] - minY) / cell)));
+            return [cx, cy];
+        };
+        // Index every stroke by its candidate entry points (both ends, or a few loop vertices).
+        var entries = [];
+        strokes.forEach(function (s, si) {
+            var cand;
+            if (s.closed) {
+                var step = Math.max(1, Math.floor(s.pts.length / 8));
+                cand = [];
+                for (var i = 0; i < s.pts.length; i += step) cand.push(i);
+            } else {
+                cand = [0, s.pts.length - 1];
             }
-            result.push(pts);
-        }
+            cand.forEach(function (pi) {
+                var c = cellOf(s.pts[pi]);
+                var key = c[0] + c[1] * gw;
+                (grid[key] || (grid[key] = [])).push(entries.length);
+                entries.push({ s: si, i: pi });
+            });
+        });
 
-        dst.delete();
-        contours.delete();
-        hierarchy.delete();
-        return result;
+        var used = new Uint8Array(n);
+        var out = [];
+        var cur = startPt || [0, 0];
+        for (var count = 0; count < n; count++) {
+            var c0 = cellOf(cur);
+            var best = -1;
+            var bestD = Infinity;
+            var maxRing = Math.max(gw, gh);
+            for (var ring = 0; ring <= maxRing; ring++) {
+                for (var gy = c0[1] - ring; gy <= c0[1] + ring; gy++) {
+                    if (gy < 0 || gy >= gh) continue;
+                    for (var gx = c0[0] - ring; gx <= c0[0] + ring; gx++) {
+                        if (gx < 0 || gx >= gw) continue;
+                        if (Math.max(Math.abs(gx - c0[0]), Math.abs(gy - c0[1])) !== ring) continue;
+                        var list = grid[gx + gy * gw];
+                        if (!list) continue;
+                        for (var li = list.length - 1; li >= 0; li--) {
+                            var e = entries[list[li]];
+                            if (used[e.s]) {
+                                list[li] = list[list.length - 1];
+                                list.pop();
+                                continue;
+                            }
+                            var d = dist2(cur, strokes[e.s].pts[e.i]);
+                            if (d < bestD) {
+                                bestD = d;
+                                best = list[li];
+                            }
+                        }
+                    }
+                }
+                if (best >= 0 && bestD <= ring * cell * (ring * cell)) break;
+            }
+            if (best < 0) break;
+            var en = entries[best];
+            var st = strokes[en.s];
+            used[en.s] = 1;
+            var pts = st.pts;
+            if (st.closed) {
+                if (en.i > 0) pts = pts.slice(en.i).concat(pts.slice(0, en.i));
+            } else if (en.i !== 0) {
+                pts = pts.slice().reverse();
+            }
+            var placed = { pts: pts, closed: st.closed, w: st.w };
+            out.push(placed);
+            cur = st.closed ? pts[0] : pts[pts.length - 1];
+        }
+        return out;
     }
 
+    // ── Paper.js output ──
+
     /**
-     * Extract contours from a pre-converted grayscale Mat.
-     * Avoids redundant RGBA→gray conversion when processing multiple threshold levels.
+     * The tension slider runs -1…1. Paper's catmull-rom and geometric factors
+     * are only meaningful in 0…1; negative values make huge overshooting
+     * spikes, which is what caused the long stray lines in earlier versions.
      */
-    function extractContoursFromGray(grayMat, threshValue, minPoints, edgeMethod) {
-        var dst = grayMat.clone();
+    function smoothFactor(tension) {
+        var t = typeof tension === 'number' && isFinite(tension) ? tension : 0;
+        return Math.max(0, Math.min(1, (t + 1) / 2));
+    }
 
-        if (edgeMethod === 'canny') {
-            cv.Canny(dst, dst, threshValue * 0.5, threshValue, 3, false);
-        } else if (edgeMethod === 'adaptive') {
-            cv.adaptiveThreshold(
-                dst,
-                dst,
-                255,
-                cv.ADAPTIVE_THRESH_GAUSSIAN_C,
-                cv.THRESH_BINARY,
-                11,
-                threshValue / 25
-            );
-        } else {
-            cv.threshold(dst, dst, threshValue, 255, cv.THRESH_BINARY);
-        }
+    function buildGroup(name, strokes, style) {
+        var group = new paper.Group();
+        group.name = name;
+        var points = 0;
+        strokes.forEach(function (s) {
+            if (s.pts.length < 2) return;
+            var path = new paper.Path({
+                segments: s.pts,
+                closed: !!s.closed && s.pts.length > 2,
+                insert: false
+            });
+            if (style.smoothType && style.smoothType !== 'none' && s.pts.length > 2) {
+                if (style.smoothType === 'continuous') path.smooth({ type: 'continuous' });
+                else path.smooth({ type: style.smoothType, factor: smoothFactor(style.tension) });
+            }
+            group.addChild(path);
+            points += s.pts.length;
+        });
+        group.strokeColor = style.strokeColor;
+        group.strokeWidth = style.strokeWidth;
+        group.strokeScaling = false;
+        group.strokeCap = 'round';
+        group.strokeJoin = 'round';
+        group.fillColor = null;
+        return { group: group, paths: group.children.length, points: points };
+    }
 
+    // ── Contour extraction ──
+
+    function blurKernel(dpi) {
+        var k = Math.round(((dpi || 96) / 96) * 3);
+        if (k % 2 === 0) k += 1;
+        return Math.max(3, Math.min(9, k));
+    }
+
+    function prepareGray(inputCanvas, dpi) {
+        var src = cv.imread(inputCanvas);
+        var gray = new cv.Mat();
+        cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY, 0);
+        src.delete();
+        // A light blur removes pixel noise that otherwise becomes hundreds of tiny loops.
+        var k = blurKernel(dpi);
+        cv.GaussianBlur(gray, gray, new cv.Size(k, k), 0, 0, cv.BORDER_REPLICATE);
+        return gray;
+    }
+
+    function readContours(binary, minLen) {
         var contours = new cv.MatVector();
         var hierarchy = new cv.Mat();
-        cv.findContours(dst, contours, hierarchy, cv.RETR_CCOMP, cv.CHAIN_APPROX_SIMPLE);
-
+        cv.findContours(binary, contours, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
         var result = [];
         for (var j = 0; j < contours.size(); j++) {
             var ci = contours.get(j);
-            if (ci.data32S.length / 2 < minPoints) continue;
+            var d = ci.data32S;
             var pts = [];
-            for (var k = 0; k < ci.data32S.length; k += 2) {
-                pts.push([ci.data32S[k], ci.data32S[k + 1]]);
-            }
-            result.push(pts);
+            for (var k = 0; k < d.length; k += 2) pts.push([d[k] + 0.5, d[k + 1] + 0.5]);
+            ci.delete();
+            if (pts.length >= 2 && polyLength(pts, true) >= minLen) result.push(pts);
         }
-
-        dst.delete();
         contours.delete();
         hierarchy.delete();
         return result;
     }
 
-    /**
-     * Extract contours using GPU-thresholded ImageData.
-     * The thresholded image is written to a temp canvas for OpenCV to read.
-     */
-    function extractContoursGPU(imageData, minPoints) {
-        if (!_gpuTempCanvas) {
-            _gpuTempCanvas = document.createElement('canvas');
+    /** Binarize a blurred grayscale Mat and return raw contour point arrays. */
+    function extractContoursFromGray(gray, mode, threshValue, threshHigh, minLen) {
+        var dst = new cv.Mat();
+        if (mode === 'canny') {
+            // Low slider sets detail; the upper hysteresis bound follows it (3:1 is the usual Canny ratio).
+            var lo = Math.max(1, threshValue);
+            cv.Canny(gray, dst, lo, Math.max(lo + 1, Math.min(threshHigh, lo * 3)), 3, false);
+        } else if (mode === 'adaptive') {
+            var block = Math.max(3, Math.round(Math.min(gray.cols, gray.rows) / 40)) | 1;
+            cv.adaptiveThreshold(
+                gray,
+                dst,
+                255,
+                cv.ADAPTIVE_THRESH_GAUSSIAN_C,
+                cv.THRESH_BINARY,
+                block,
+                threshValue / 25
+            );
+        } else {
+            cv.threshold(gray, dst, threshValue, 255, cv.THRESH_BINARY);
         }
+        var res = readContours(dst, minLen);
+        dst.delete();
+        return res;
+    }
+
+    /** Back-compat helper: contours from an RGBA Mat at one threshold. */
+    function extractContours(src, threshValue, minPoints, edgeMethod) {
+        var gray = new cv.Mat();
+        cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY, 0);
+        var res = extractContoursFromGray(
+            gray,
+            edgeMethod,
+            threshValue,
+            threshValue * 2,
+            minPoints * 2
+        );
+        gray.delete();
+        return res;
+    }
+
+    var _gpuTempCanvas = null;
+    function extractContoursGPU(imageData, minPoints) {
+        if (!_gpuTempCanvas) _gpuTempCanvas = document.createElement('canvas');
         _gpuTempCanvas.width = imageData.width;
         _gpuTempCanvas.height = imageData.height;
-        var ctx = _gpuTempCanvas.getContext('2d');
-        ctx.putImageData(imageData, 0, 0);
-
-        let src = cv.imread(_gpuTempCanvas);
-        let gray = new cv.Mat();
+        _gpuTempCanvas.getContext('2d', { willReadFrequently: true }).putImageData(imageData, 0, 0);
+        var src = cv.imread(_gpuTempCanvas);
+        var gray = new cv.Mat();
         cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY, 0);
-
-        let contours = new cv.MatVector();
-        let hierarchy = new cv.Mat();
-        cv.findContours(gray, contours, hierarchy, cv.RETR_CCOMP, cv.CHAIN_APPROX_SIMPLE);
-
-        let result = [];
-        for (let j = 0; j < contours.size(); j++) {
-            const ci = contours.get(j);
-            if (ci.data32S.length / 2 < minPoints) continue;
-            let pts = [];
-            for (let k = 0; k < ci.data32S.length; k += 2) {
-                pts.push([ci.data32S[k], ci.data32S[k + 1]]);
-            }
-            result.push(pts);
-        }
-
         src.delete();
+        var res = readContours(gray, minPoints * 2);
         gray.delete();
-        contours.delete();
-        hierarchy.delete();
-        return result;
+        return res;
     }
 
-    /**
-     * Build threshold array from low to high across N levels.
-     */
     function buildThresholds(low, high, levels) {
-        const arr = [];
-        const inc = (high - low) / levels;
-        for (let i = 0; i < levels; i++) {
-            arr.push(low + inc * (i + 1));
+        var arr = [];
+        if (high < low) {
+            var t = low;
+            low = high;
+            high = t;
         }
+        var inc = (high - low) / (levels + 1);
+        for (var i = 0; i < levels; i++) arr.push(low + inc * (i + 1));
+        if (levels === 1) arr[0] = (low + high) / 2;
         return arr;
     }
 
-    /**
-     * Generate brightness-adaptive hatching lines from the source canvas.
-     * Returns an array of point arrays (line segments).
-     *
-     * For cross/triple hatching, each successive pass uses a tighter
-     * brightness threshold so that only darker areas receive additional
-     * hatch layers — building up natural tonal density.
-     */
-    function generateHatching(inputCanvas, opts) {
-        var spacing = opts.hatchSpacing || 8;
+    function getGrayData(inputCanvas) {
+        var w = inputCanvas.width;
+        var h = inputCanvas.height;
+        var px = inputCanvas
+            .getContext('2d', { willReadFrequently: true })
+            .getImageData(0, 0, w, h).data;
+        var g = new Uint8Array(w * h);
+        for (var i = 0, j = 0; i < px.length; i += 4, j++) {
+            g[j] = (px[i] * 77 + px[i + 1] * 150 + px[i + 2] * 29) >> 8;
+        }
+        return { w: w, h: h, g: g };
+    }
+
+    // ── Hatching ──
+
+    function generateHatching(gd, rect, opts) {
+        var scale = (opts.dpi || 96) / 96;
+        var spacing = Math.max(1, (opts.hatchSpacing || 8) * scale);
         var baseAngle = ((opts.hatchAngle || 45) * Math.PI) / 180;
         var type = opts.hatchType || 'cross';
         var maxBright = opts.hatchBrightness || 170;
-        var stepSize = 2; // sample every 2 px along each scan line
+        var stepSize = Math.max(1, scale);
+        var minRun = spacing * 0.5;
 
-        var w = inputCanvas.width;
-        var h = inputCanvas.height;
-        var ctx = inputCanvas.getContext('2d');
-        var imageData = ctx.getImageData(0, 0, w, h);
-        var pixels = imageData.data;
-        var diag = Math.sqrt(w * w + h * h);
-
-        // Precompute grayscale lookup (integer math, single array vs per-pixel function)
-        var grayData = new Uint8Array(w * h);
-        for (var gi = 0, gj = 0; gi < pixels.length; gi += 4, gj++) {
-            grayData[gj] = (pixels[gi] * 77 + pixels[gi + 1] * 150 + pixels[gi + 2] * 29) >> 8;
-        }
-
-        // Build pass list — each pass gets a progressively tighter threshold
         var passes;
         if (type === 'parallel') {
             passes = [{ angle: baseAngle, thresh: maxBright }];
@@ -492,7 +460,6 @@ const LineRender = (function () {
                 { angle: baseAngle + Math.PI / 2, thresh: maxBright * 0.6 }
             ];
         } else {
-            // triple
             passes = [
                 { angle: baseAngle, thresh: maxBright },
                 { angle: baseAngle + Math.PI / 3, thresh: maxBright * 0.55 },
@@ -500,380 +467,214 @@ const LineRender = (function () {
             ];
         }
 
-        var segments = [];
+        var x0 = rect.x + 1,
+            y0 = rect.y + 1,
+            x1 = rect.x + rect.w - 1,
+            y1 = rect.y + rect.h - 1;
+        var cx = rect.x + rect.w / 2;
+        var cy = rect.y + rect.h / 2;
+        var R = Math.sqrt(rect.w * rect.w + rect.h * rect.h) / 2;
+        var strokes = [];
 
         passes.forEach(function (pass) {
-            var cosA = Math.cos(pass.angle);
-            var sinA = Math.sin(pass.angle);
-            var numLines = Math.ceil(diag / spacing);
-
-            var cx = w / 2;
-            var cy = h / 2;
-
-            for (var i = -numLines; i <= numLines; i++) {
-                var off = i * spacing;
-                // Perpendicular offset from center, line runs along (cosA, sinA)
-                var lx0 = cx + -sinA * off - cosA * diag;
-                var ly0 = cy + cosA * off - sinA * diag;
-                var lx1 = cx + -sinA * off + cosA * diag;
-                var ly1 = cy + cosA * off + sinA * diag;
-
-                var dx = lx1 - lx0;
-                var dy = ly1 - ly0;
-                var len = Math.sqrt(dx * dx + dy * dy);
-                var steps = Math.ceil(len / stepSize);
-                var sx = dx / steps;
-                var sy = dy / steps;
-
-                var seg = [];
-
-                for (var s = 0; s <= steps; s++) {
-                    var px = lx0 + sx * s;
-                    var py = ly0 + sy * s;
-
-                    // Out of canvas bounds → break segment
-                    if (px < 0 || px >= w || py < 0 || py >= h) {
-                        if (seg.length >= 2) segments.push(seg);
-                        seg = [];
-                        continue;
-                    }
-
-                    var b = grayData[(py | 0) * w + (px | 0)];
-
-                    if (b < pass.thresh) {
-                        seg.push([px, py]);
-                    } else {
-                        if (seg.length >= 2) segments.push(seg);
-                        seg = [];
+            var ux = Math.cos(pass.angle);
+            var uy = Math.sin(pass.angle);
+            for (var off = -R; off <= R; off += spacing) {
+                var start = null;
+                var end = null;
+                for (var t = -R; t <= R; t += stepSize) {
+                    var px = cx - uy * off + ux * t;
+                    var py = cy + ux * off + uy * t;
+                    var ok =
+                        px > x0 &&
+                        px < x1 &&
+                        py > y0 &&
+                        py < y1 &&
+                        gd.g[(py | 0) * gd.w + (px | 0)] < pass.thresh;
+                    if (ok) {
+                        if (!start) start = [px, py];
+                        end = [px, py];
+                    } else if (start) {
+                        if (Math.sqrt(dist2(start, end)) >= minRun)
+                            strokes.push({ pts: [start, end], closed: false });
+                        start = end = null;
                     }
                 }
-                if (seg.length >= 2) segments.push(seg);
+                if (start && Math.sqrt(dist2(start, end)) >= minRun)
+                    strokes.push({ pts: [start, end], closed: false });
             }
         });
-
-        return segments;
+        return strokes;
     }
 
-    /**
-     * Clip all paths to stay within margin bounds.
-     * Critical for pen plotters - prevents drawing outside the paper boundaries.
-     * Uses Paper.js clipping with a rectangular clipping path.
-     */
-    function clipPathsToMargin(groups, canvasWidth, canvasHeight, margin) {
-        if (margin <= 0) return; // No clipping needed if no margin
-
-        // Create clipping rectangle (canvas bounds minus margin)
-        var clipRect = new paper.Path.Rectangle({
-            point: [margin, margin],
-            size: [canvasWidth - margin * 2, canvasHeight - margin * 2]
-        });
-
-        groups.forEach(function (group) {
-            var paths = group.removeChildren();
-            paths.forEach(function (path) {
-                if (!path || !path.bounds) return;
-
-                // Intersect path with clipping rectangle
-                var clipped = path.intersect(clipRect, { insert: false });
-
-                // If intersection produces valid geometry, use it
-                if (clipped && clipped.className) {
-                    if (clipped.className === 'CompoundPath') {
-                        // Handle compound paths (multiple segments)
-                        clipped.children.forEach(function (child) {
-                            if (child.length > 0) {
-                                child.strokeWidth = path.strokeWidth;
-                                child.strokeColor = path.strokeColor;
-                                child.strokeScaling = path.strokeScaling;
-                                group.addChild(child);
-                            }
-                        });
-                        // Remove the empty CompoundPath shell (children already moved)
-                        clipped.remove();
-                    } else if (clipped.className === 'Path' && clipped.length > 0) {
-                        // Single path result - add to group (don't remove it!)
-                        clipped.strokeWidth = path.strokeWidth;
-                        clipped.strokeColor = path.strokeColor;
-                        clipped.strokeScaling = path.strokeScaling;
-                        group.addChild(clipped);
-                    }
-                    // Clean up the original path since we're using the clipped version
-                    path.remove();
-                } else {
-                    // Path fully within bounds - keep original
-                    group.addChild(path);
-                }
-            });
-        });
-
-        clipRect.remove();
-    }
+    // ── Main line renderer ──
 
     /**
-     * 2-opt optimization: iteratively improves path ordering by swapping segments
-     * that reduce total travel distance. Runs after greedy nearest-neighbor.
-     */
-    function optimizePaths2Opt(paths, maxIterations) {
-        if (paths.length < 4) return paths; // Need at least 4 paths for 2-opt
-
-        maxIterations = maxIterations || 100;
-        var improved = true;
-        var iteration = 0;
-
-        // Calculate travel distance between two paths
-        function travelDist(path1, path2) {
-            var p1 = path1.lastSegment.point;
-            var p2 = path2.firstSegment.point;
-            var dx = p2.x - p1.x;
-            var dy = p2.y - p1.y;
-            return dx * dx + dy * dy; // Squared distance (faster, same ordering)
-        }
-
-        while (improved && iteration < maxIterations) {
-            improved = false;
-            iteration++;
-
-            // Try all possible 2-opt swaps
-            for (var i = 0; i < paths.length - 2; i++) {
-                for (var j = i + 2; j < paths.length; j++) {
-                    // Current edges: (i to i+1) and (j to j+1)
-                    // Proposed edges: (i to j) and (i+1 to j+1)
-                    var currentDist =
-                        travelDist(paths[i], paths[i + 1]) +
-                        (j + 1 < paths.length ? travelDist(paths[j], paths[j + 1]) : 0);
-
-                    var proposedDist =
-                        travelDist(paths[i], paths[j]) +
-                        (j + 1 < paths.length ? travelDist(paths[i + 1], paths[j + 1]) : 0);
-
-                    // If proposed swap reduces distance, apply it
-                    if (proposedDist < currentDist) {
-                        // Reverse the segment between i+1 and j
-                        var segment = paths.slice(i + 1, j + 1).reverse();
-                        paths.splice(i + 1, j - i, ...segment);
-                        improved = true;
-                    }
-                }
-            }
-        }
-
-        return paths;
-    }
-
-    /**
-     * Sort paths within each group using greedy nearest-neighbor + 2-opt TSP optimization
-     * to minimize pen travel distance (critical for pen plotters).
-     */
-    function sortPathsForPlotter(groups) {
-        groups.forEach(function (group) {
-            var paths = group.removeChildren();
-            if (paths.length < 2) {
-                group.addChildren(paths);
-                return;
-            }
-
-            // Phase 1: Greedy nearest-neighbor (fast initial ordering)
-            var current = 0;
-            var minDist = Infinity;
-            for (var i = 0; i < paths.length; i++) {
-                var p = paths[i].firstSegment.point;
-                var d = p.x * p.x + p.y * p.y;
-                if (d < minDist) {
-                    minDist = d;
-                    current = i;
-                }
-            }
-
-            var sorted = [paths[current]];
-            var visited = new Array(paths.length);
-            visited[current] = true;
-
-            for (var s = 1; s < paths.length; s++) {
-                var lastPt = sorted[sorted.length - 1].lastSegment.point;
-                var bestIdx = -1;
-                var bestDist = Infinity;
-                for (var j = 0; j < paths.length; j++) {
-                    if (visited[j]) continue;
-                    var fp = paths[j].firstSegment.point;
-                    var dx = lastPt.x - fp.x;
-                    var dy = lastPt.y - fp.y;
-                    var dist = dx * dx + dy * dy;
-                    if (dist < bestDist) {
-                        bestDist = dist;
-                        bestIdx = j;
-                    }
-                }
-                visited[bestIdx] = true;
-                sorted.push(paths[bestIdx]);
-            }
-
-            // Phase 2: 2-opt refinement (improves greedy result by 20-40%)
-            sorted = optimizePaths2Opt(sorted, 100);
-
-            group.addChildren(sorted);
-        });
-    }
-
-    /**
-     * Render contours to Paper.js paths grouped by threshold level.
-     * Returns a Promise that resolves with { groups[], totalPaths, totalPoints, renderTimeMs }.
-     * Yields to the event loop between threshold levels to prevent UI freeze.
+     * Renders contour levels (one Paper group per level) plus optional hatching.
+     * Resolves { groups[], totalPaths, totalPoints, renderTimeMs }. Any error
+     * rejects the promise so the UI can recover instead of locking up.
      */
     function render(options) {
-        var inputCanvas = options.inputCanvas;
-        var levels = options.levels;
-        var threshLow = options.threshLow;
-        var threshHigh = options.threshHigh;
-        var minPoints = options.minPoints;
-        var edgeMethod = options.edgeMethod;
-        var simplifyMethod = options.simplifyMethod;
-        var tolerance = options.tolerance;
-        var smoothType = options.smoothType;
-        var tension = options.tension;
-        var strokeWidth = options.strokeWidth;
-        var strokeColor = options.strokeColor;
-        var useGPU = options.useGPU;
-        var hatchEnabled = options.hatchEnabled;
-        var hatchType = options.hatchType;
-        var hatchSpacing = options.hatchSpacing;
-        var hatchAngle = options.hatchAngle;
-        var hatchBrightness = options.hatchBrightness;
-        var onProgress = options.onProgress;
-
-        return new Promise(function (resolve) {
+        return new Promise(function (resolve, reject) {
             var t0 = performance.now();
-            paper.project.clear();
+            var inputCanvas = options.inputCanvas;
+            var rect = contentRectOf(options);
+            var dpi = options.dpi || 96;
+            var method = options.edgeMethod || 'threshold';
+            var minLen = Math.max(2, options.minPoints || 3) * 2 * (dpi / 96);
+            var style = {
+                strokeColor: options.strokeColor || '#000000',
+                strokeWidth: options.strokeWidth || 1,
+                smoothType: options.smoothType,
+                tension: options.tension
+            };
+            var onProgress = options.onProgress || function () {};
 
-            var thresholds = buildThresholds(threshLow, threshHigh, levels);
+            var levels;
+            if (method === 'threshold') {
+                levels = buildThresholds(
+                    options.threshLow,
+                    options.threshHigh,
+                    Math.max(1, options.levels | 0)
+                );
+            } else {
+                // Canny and adaptive produce one edge map; stacking levels only drew the same edges repeatedly.
+                levels = [Math.min(options.threshLow, options.threshHigh)];
+            }
+
+            var useGPU = !!options.useGPU && method === 'threshold' && GPUProcessor.available;
+            var gray = null;
+            var gpuTex = null;
             var allGroups = [];
             var totalPaths = 0;
             var totalPoints = 0;
+            var pen = [rect.x, rect.y];
 
-            // Prepare source for processing
-            var gray = null;
-            var gpuSourceTexture = null;
+            function cleanup() {
+                if (gray) {
+                    gray.delete();
+                    gray = null;
+                }
+                if (gpuTex) {
+                    GPUProcessor.deleteTexture(gpuTex);
+                    gpuTex = null;
+                }
+            }
 
-            if (!useGPU || !GPUProcessor.available) {
-                // CPU path: Convert to grayscale ONCE (avoids redundant conversion per level)
-                var src = cv.imread(inputCanvas);
-                gray = new cv.Mat();
-                cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY, 0);
-                src.delete();
-            } else {
-                // GPU path: Upload source texture ONCE and reuse for all threshold levels
-                gpuSourceTexture = GPUProcessor.uploadSourceTexture(inputCanvas);
+            function fail(err) {
+                cleanup();
+                reject(err);
+            }
+
+            try {
+                paper.project.activeLayer.removeChildren();
+                if (useGPU) gpuTex = GPUProcessor.uploadSourceTexture(inputCanvas);
+                if (!useGPU || !gpuTex) {
+                    useGPU = false;
+                    gray = prepareGray(inputCanvas, dpi);
+                }
+            } catch (e) {
+                fail(e);
+                return;
             }
 
             function processLevel(idx) {
-                if (idx >= thresholds.length) {
-                    // Clean up resources
-                    if (gray) gray.delete();
-                    if (gpuSourceTexture) GPUProcessor.deleteTexture(gpuSourceTexture);
-                    finalize();
-                    return;
-                }
-
-                var threshVal = thresholds[idx];
-                if (onProgress) {
-                    onProgress(Math.round(((idx + 1) / thresholds.length) * 80));
-                }
-
-                var rawContours;
-                if (useGPU && GPUProcessor.available && gpuSourceTexture) {
-                    // Use cached texture instead of re-uploading source canvas
-                    var imageData = GPUProcessor.thresholdCached(
-                        gpuSourceTexture,
-                        threshVal,
-                        inputCanvas.width,
-                        inputCanvas.height
-                    );
-                    rawContours = extractContoursGPU(imageData, minPoints);
-                } else {
-                    rawContours = extractContoursFromGray(gray, threshVal, minPoints, edgeMethod);
-                }
-
-                var simplified = rawContours.map(function (pts) {
-                    return simplifyPoints(pts, simplifyMethod, tolerance);
-                });
-
-                var group = new paper.Group();
-                group.name = 'Level ' + (idx + 1) + ' (T:' + Math.round(threshVal) + ')';
-
-                simplified.forEach(function (pts) {
-                    if (pts.length < 2) return;
-                    var paperPts = pts.map(function (pt) {
-                        return new paper.Point(pt[0], pt[1]);
-                    });
-                    var path = new paper.Path(paperPts);
-                    path.closed = true;
-                    if (smoothType !== 'none') {
-                        path.smooth({ type: smoothType, factor: tension });
+                try {
+                    if (idx >= levels.length) {
+                        finalize();
+                        return;
                     }
-                    group.addChild(path);
-                    totalPaths++;
-                    totalPoints += pts.length;
-                });
+                    onProgress(Math.round(((idx + 1) / levels.length) * 80));
+                    var tv = levels[idx];
+                    var raw;
+                    if (useGPU) {
+                        var id = GPUProcessor.thresholdCached(
+                            gpuTex,
+                            tv,
+                            inputCanvas.width,
+                            inputCanvas.height
+                        );
+                        raw = extractContoursGPU(id, minLen / 2);
+                    } else {
+                        raw = extractContoursFromGray(
+                            gray,
+                            method,
+                            tv,
+                            Math.max(options.threshLow, options.threshHigh),
+                            minLen
+                        );
+                    }
 
-                group.strokeWidth = strokeWidth;
-                group.strokeScaling = false;
-                group.miterLimit = 5;
-                group.strokeColor = strokeColor;
-                allGroups.push(group);
+                    var strokes = [];
+                    raw.forEach(function (pts) {
+                        var base =
+                            method === 'canny' ? collapseThinLoop(pts) : { pts: pts, closed: true };
+                        splitAtBorder(base.pts, rect, base.closed).forEach(function (s) {
+                            var sp = simplifyPoints(
+                                s.pts,
+                                options.simplifyMethod,
+                                options.tolerance
+                            );
+                            if (sp.length >= 2 && polyLength(sp, s.closed) >= minLen * 0.5) {
+                                strokes.push({ pts: sp, closed: s.closed && sp.length > 2 });
+                            }
+                        });
+                    });
 
-                // Yield to event loop between levels to keep UI responsive
-                // Use requestAnimationFrame for smoother rendering and better frame sync
-                requestAnimationFrame(function () {
-                    processLevel(idx + 1);
-                });
+                    strokes = orderStrokes(strokes, pen);
+                    if (strokes.length) {
+                        var last = strokes[strokes.length - 1];
+                        pen = last.closed ? last.pts[0] : last.pts[last.pts.length - 1];
+                    }
+                    var name =
+                        method === 'threshold'
+                            ? 'Level ' + (idx + 1) + ' (T:' + Math.round(tv) + ')'
+                            : method === 'canny'
+                              ? 'Edges (Canny)'
+                              : 'Edges (Adaptive)';
+                    var built = buildGroup(name, strokes, style);
+                    paper.project.activeLayer.addChild(built.group);
+                    allGroups.push(built.group);
+                    totalPaths += built.paths;
+                    totalPoints += built.points;
+
+                    requestAnimationFrame(function () {
+                        processLevel(idx + 1);
+                    });
+                } catch (e) {
+                    fail(e);
+                }
             }
 
             function finalize() {
-                // Generate hatching if enabled
-                if (hatchEnabled) {
-                    if (onProgress) onProgress(85);
-
-                    var hatchSegs = generateHatching(inputCanvas, {
-                        hatchType: hatchType,
-                        hatchSpacing: hatchSpacing,
-                        hatchAngle: hatchAngle,
-                        hatchBrightness: hatchBrightness
+                cleanup();
+                if (options.hatchEnabled) {
+                    onProgress(88);
+                    var gd = getGrayData(inputCanvas);
+                    var hatch = generateHatching(gd, rect, {
+                        dpi: dpi,
+                        hatchType: options.hatchType,
+                        hatchSpacing: options.hatchSpacing,
+                        hatchAngle: options.hatchAngle,
+                        hatchBrightness: options.hatchBrightness
                     });
-
-                    var hatchGroup = new paper.Group();
-                    hatchGroup.name = 'Hatching (' + (hatchType || 'cross') + ')';
-
-                    hatchSegs.forEach(function (seg) {
-                        var simplifiedSeg = simplifyPoints(seg, 'rdp', 1);
-                        if (simplifiedSeg.length < 2) return;
-                        var path = new paper.Path(simplifiedSeg);
-                        path.closed = false;
-                        hatchGroup.addChild(path);
-                        totalPaths++;
-                        totalPoints += simplifiedSeg.length;
-                    });
-
-                    hatchGroup.strokeWidth = strokeWidth;
-                    hatchGroup.strokeScaling = false;
-                    hatchGroup.miterLimit = 5;
-                    hatchGroup.strokeColor = strokeColor;
-                    allGroups.push(hatchGroup);
+                    hatch = orderStrokes(hatch, pen);
+                    var built = buildGroup(
+                        'Hatching (' + (options.hatchType || 'cross') + ')',
+                        hatch,
+                        {
+                            strokeColor: style.strokeColor,
+                            strokeWidth: style.strokeWidth,
+                            smoothType: 'none'
+                        }
+                    );
+                    paper.project.activeLayer.addChild(built.group);
+                    allGroups.push(built.group);
+                    totalPaths += built.paths;
+                    totalPoints += built.points;
                 }
-
-                if (onProgress) onProgress(92);
-
-                // Clip all paths to margin bounds (critical for plotters!)
-                var margin = (options.margin || 0) * (options.dpi || 96);
-                clipPathsToMargin(allGroups, inputCanvas.width, inputCanvas.height, margin);
-
-                if (onProgress) onProgress(95);
-
-                // Sort paths within each group to minimize pen travel distance
-                sortPathsForPlotter(allGroups);
-
                 paper.view.draw();
-
-                if (onProgress) onProgress(100);
-
+                onProgress(100);
                 resolve({
                     groups: allGroups,
                     totalPaths: totalPaths,
@@ -886,47 +687,230 @@ const LineRender = (function () {
         });
     }
 
-    /**
-     * Estimate pen plotter time from sorted path groups.
-     * Walks the sorted paths computing drawing distance (pen down),
-     * travel distance (pen up), and pen lift count, then converts
-     * to physical units and applies typical plotter speeds.
-     */
-    function estimatePlotTime(groups, dpi) {
-        var drawSpeedMmS = 40; // pen-down drawing speed (mm/s)
-        var travelSpeedMmS = 150; // pen-up travel speed (mm/s)
-        var penLiftTimeSec = 0.2; // time per pen lift+drop cycle
-        var mmPerPx = 25.4 / dpi;
+    // ── Blind contour (one continuous line) ──
 
+    function renderBlindContour(options) {
+        return new Promise(function (resolve, reject) {
+            try {
+                var t0 = performance.now();
+                var rect = contentRectOf(options);
+                var dpi = options.dpi || 96;
+                var onProgress = options.onProgress || function () {};
+                var method = options.edgeMethod || 'threshold';
+                var minLen = Math.max(2, options.minPoints || 3) * 4 * (dpi / 96);
+                paper.project.activeLayer.removeChildren();
+                onProgress(15);
+
+                var gray = prepareGray(options.inputCanvas, dpi);
+                var tv = (options.threshLow + options.threshHigh) / 2;
+                var raw = extractContoursFromGray(
+                    gray,
+                    method,
+                    method === 'threshold' ? tv : Math.min(options.threshLow, options.threshHigh),
+                    Math.max(options.threshLow, options.threshHigh),
+                    minLen
+                );
+                gray.delete();
+                onProgress(50);
+
+                var strokes = [];
+                raw.forEach(function (pts) {
+                    var base =
+                        method === 'canny' ? collapseThinLoop(pts) : { pts: pts, closed: true };
+                    splitAtBorder(base.pts, rect, base.closed).forEach(function (s) {
+                        var sp = simplifyPoints(s.pts, options.simplifyMethod, options.tolerance);
+                        if (sp.length >= 2)
+                            strokes.push({ pts: sp, closed: s.closed && sp.length > 2 });
+                    });
+                });
+                onProgress(70);
+
+                if (!strokes.length) {
+                    paper.view.draw();
+                    resolve({
+                        groups: [],
+                        totalPaths: 0,
+                        totalPoints: 0,
+                        renderTimeMs: Math.round(performance.now() - t0)
+                    });
+                    return;
+                }
+
+                // Start with the largest shape, then chain to nearest neighbours.
+                strokes.sort(function (a, b) {
+                    return polyLength(b.pts, b.closed) - polyLength(a.pts, a.closed);
+                });
+                var first = strokes.shift();
+                var ordered = [first].concat(
+                    orderStrokes(
+                        strokes,
+                        first.closed ? first.pts[0] : first.pts[first.pts.length - 1]
+                    )
+                );
+                var line = [];
+                ordered.forEach(function (s) {
+                    var pts = s.closed ? s.pts.concat([s.pts[0]]) : s.pts;
+                    for (var i = 0; i < pts.length; i++) line.push(pts[i]);
+                });
+                onProgress(85);
+
+                var built = buildGroup(
+                    'Blind Contour (Single Line)',
+                    [{ pts: line, closed: false }],
+                    {
+                        strokeColor: options.strokeColor || '#000000',
+                        strokeWidth: options.strokeWidth || 1,
+                        smoothType: 'catmull-rom',
+                        tension: 0
+                    }
+                );
+                paper.project.activeLayer.addChild(built.group);
+                paper.view.draw();
+                onProgress(100);
+                resolve({
+                    groups: [built.group],
+                    totalPaths: 1,
+                    totalPoints: built.points,
+                    renderTimeMs: Math.round(performance.now() - t0)
+                });
+            } catch (e) {
+                reject(e);
+            }
+        });
+    }
+
+    // ── Stippling ──
+
+    /**
+     * Weighted stippling via inverse-CDF sampling over darkness, so dot density
+     * genuinely follows tone. Dots are drawn as small stroked circles, or as
+     * tight spirals for large dots, because pen plotters ignore SVG fills.
+     */
+    function renderStippling(options) {
+        return new Promise(function (resolve, reject) {
+            try {
+                var t0 = performance.now();
+                var rect = contentRectOf(options);
+                var onProgress = options.onProgress || function () {};
+                var count = Math.max(1, options.dotDensity || 5000);
+                // Dot sizes are set in screen pixels (96 DPI); scale so they print the same at any DPI.
+                var k = (options.dpi || 96) / 96;
+                var minR = (options.minDotSize || 0.5) * k;
+                var maxR = Math.max(minR, (options.maxDotSize || 3) * k);
+                var weighted = (options.distribution || 'weighted') === 'weighted';
+                var sw = (options.strokeWidth || 0.8) * k;
+                paper.project.activeLayer.removeChildren();
+                onProgress(15);
+
+                var gd = getGrayData(options.inputCanvas);
+                var rx0 = Math.max(0, Math.floor(rect.x));
+                var ry0 = Math.max(0, Math.floor(rect.y));
+                var rx1 = Math.min(gd.w, Math.ceil(rect.x + rect.w));
+                var ry1 = Math.min(gd.h, Math.ceil(rect.y + rect.h));
+                var rw = rx1 - rx0;
+                var rh = ry1 - ry0;
+                var cdf = new Float64Array(rw * rh);
+                var acc = 0;
+                for (var y = 0; y < rh; y++) {
+                    for (var x = 0; x < rw; x++) {
+                        var dark = 1 - gd.g[(y + ry0) * gd.w + (x + rx0)] / 255;
+                        acc += weighted ? dark * dark : 1;
+                        cdf[y * rw + x] = acc;
+                    }
+                }
+                if (acc <= 0) {
+                    resolve({ groups: [], totalPaths: 0, totalPoints: 0, renderTimeMs: 0 });
+                    return;
+                }
+                onProgress(40);
+
+                var dots = [];
+                for (var n = 0; n < count; n++) {
+                    var target = Math.random() * acc;
+                    var lo = 0,
+                        hi = cdf.length - 1;
+                    while (lo < hi) {
+                        var mid = (lo + hi) >> 1;
+                        if (cdf[mid] < target) lo = mid + 1;
+                        else hi = mid;
+                    }
+                    var dx = (lo % rw) + rx0 + Math.random();
+                    var dy = Math.floor(lo / rw) + ry0 + Math.random();
+                    var dk = 1 - gd.g[(dy | 0) * gd.w + (dx | 0)] / 255;
+                    var r = minR + dk * (maxR - minR);
+                    var pts = [];
+                    if (r <= sw * 1.2) {
+                        var rr = Math.max(r, 0.35);
+                        for (var k = 0; k <= 8; k++) {
+                            var a = (k / 8) * Math.PI * 2;
+                            pts.push([dx + Math.cos(a) * rr, dy + Math.sin(a) * rr]);
+                        }
+                    } else {
+                        // Spiral inward so a plotter fills the dot.
+                        var turns = Math.max(1, r / (sw * 0.85));
+                        var steps = Math.ceil(turns * 12);
+                        for (var s = 0; s <= steps; s++) {
+                            var f = s / steps;
+                            var ang = f * turns * Math.PI * 2;
+                            var rad = r * (1 - f);
+                            pts.push([dx + Math.cos(ang) * rad, dy + Math.sin(ang) * rad]);
+                        }
+                    }
+                    dots.push({ pts: pts, closed: false });
+                }
+                onProgress(70);
+
+                dots = orderStrokes(dots, [rect.x, rect.y]);
+                var built = buildGroup('Stippling (' + dots.length + ' dots)', dots, {
+                    strokeColor: options.strokeColor || '#000000',
+                    strokeWidth: options.strokeWidth || 0.8,
+                    smoothType: 'none'
+                });
+                paper.project.activeLayer.addChild(built.group);
+                paper.view.draw();
+                onProgress(100);
+                resolve({
+                    groups: [built.group],
+                    totalPaths: built.paths,
+                    totalPoints: built.points,
+                    renderTimeMs: Math.round(performance.now() - t0)
+                });
+            } catch (e) {
+                reject(e);
+            }
+        });
+    }
+
+    // ── Plot time ──
+
+    function estimatePlotTime(groups, dpi) {
+        var drawSpeedMmS = 40;
+        var travelSpeedMmS = 150;
+        var penLiftTimeSec = 0.2;
+        var mmPerPx = 25.4 / dpi;
         var drawPx = 0;
         var travelPx = 0;
         var penLifts = 0;
         var lastPt = null;
 
         groups.forEach(function (group) {
-            var children = group.children;
-            for (var i = 0; i < children.length; i++) {
-                var path = children[i];
-                if (!path.segments || path.segments.length < 2) continue;
-
-                // Pen-up travel from previous path end → this path start
-                if (lastPt) {
-                    travelPx += lastPt.getDistance(path.firstSegment.point);
-                    penLifts++;
-                }
-
+            if (!group || group.visible === false || !group.children) return;
+            group.children.forEach(function (path) {
+                if (!path.segments || path.segments.length < 2) return;
+                var first = path.firstSegment.point;
+                if (lastPt) travelPx += lastPt.getDistance(first);
+                penLifts++;
                 drawPx += path.length;
-                lastPt = path.lastSegment.point;
-            }
+                lastPt = path.closed ? first : path.lastSegment.point;
+            });
         });
 
         var drawMm = drawPx * mmPerPx;
         var travelMm = travelPx * mmPerPx;
         var totalSec =
             drawMm / drawSpeedMmS + travelMm / travelSpeedMmS + penLifts * penLiftTimeSec;
-
         return {
-            drawDistM: Math.round(drawMm / 100) / 10, // metres, 1 decimal
+            drawDistM: Math.round(drawMm / 100) / 10,
             travelDistM: Math.round(travelMm / 100) / 10,
             penLifts: penLifts,
             totalSeconds: Math.round(totalSec),
@@ -938,83 +922,20 @@ const LineRender = (function () {
         if (sec < 60) return sec + 's';
         var m = Math.floor(sec / 60);
         var s = sec % 60;
-        if (m < 60) return m + 'm ' + (s > 0 ? s + 's' : '');
+        if (m < 60) return m + 'm' + (s > 0 ? ' ' + s + 's' : '');
         var h = Math.floor(m / 60);
         m = m % 60;
-        return h + 'h ' + (m > 0 ? m + 'm' : '');
-    }
-
-    /**
-     * Render stippling (dots) from image.
-     * Returns Paper.js groups with circular dots.
-     */
-    function renderStippling(options) {
-        var inputCanvas = options.inputCanvas;
-        var dotDensity = options.dotDensity || 5000;
-        var minDotSize = options.minDotSize || 0.5;
-        var maxDotSize = options.maxDotSize || 3;
-        var distribution = options.distribution || 'weighted';
-        var strokeColor = options.strokeColor || '#000000';
-        var onProgress = options.onProgress;
-
-        return new Promise(function (resolve) {
-            var t0 = performance.now();
-            paper.project.clear();
-
-            if (onProgress) onProgress(20);
-
-            // Generate dots
-            var dots = generateStippling(inputCanvas, {
-                dotDensity: dotDensity,
-                minDotSize: minDotSize,
-                maxDotSize: maxDotSize,
-                distribution: distribution
-            });
-
-            if (onProgress) onProgress(60);
-
-            // Create Paper.js circles
-            var group = new paper.Group();
-            group.name = 'Stippling (' + dots.length + ' dots)';
-
-            dots.forEach(function (dot) {
-                var circle = new paper.Path.Circle({
-                    center: [dot.x, dot.y],
-                    radius: dot.radius
-                });
-                circle.fillColor = strokeColor;
-                group.addChild(circle);
-            });
-
-            if (onProgress) onProgress(90);
-
-            // Clip to margins if specified
-            var margin = (options.margin || 0) * (options.dpi || 96);
-            if (margin > 0) {
-                clipPathsToMargin([group], inputCanvas.width, inputCanvas.height, margin);
-            }
-
-            paper.view.draw();
-
-            if (onProgress) onProgress(100);
-
-            resolve({
-                groups: [group],
-                totalPaths: dots.length,
-                totalPoints: dots.length,
-                renderTimeMs: Math.round(performance.now() - t0)
-            });
-        });
+        return h + 'h' + (m > 0 ? ' ' + m + 'm' : '');
     }
 
     return {
-        render,
-        renderStippling,
-        renderBlindContour,
-        estimatePlotTime,
-        simplifyPoints,
-        buildThresholds,
-        extractContours,
-        extractContoursGPU
+        render: render,
+        renderStippling: renderStippling,
+        renderBlindContour: renderBlindContour,
+        estimatePlotTime: estimatePlotTime,
+        simplifyPoints: simplifyPoints,
+        buildThresholds: buildThresholds,
+        extractContours: extractContours,
+        extractContoursGPU: extractContoursGPU
     };
 })();

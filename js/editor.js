@@ -24,23 +24,30 @@ const Editor = (function () {
     let onSelectionChange = null;
     let onHistoryChange = null;
     let onZoomChange = null;
+    let onRestore = null;
+
+    // Snapshots use Paper's JSON format, which round-trips groups, names, stroke
+    // widths and visibility exactly. (SVG round-trips wrapped everything in an
+    // extra group and broke layers and exports after an undo.)
+    function snapshot() {
+        return paper.project.activeLayer.exportJSON();
+    }
 
     function saveState() {
-        const svgData = paper.project.exportSVG({ asString: true });
+        const svgData = snapshot();
         undoStack.push(svgData);
         if (undoStack.length > MAX_HISTORY) undoStack.shift();
         redoStack = [];
         if (onHistoryChange) onHistoryChange();
     }
 
-    function restoreState(svgData) {
-        paper.project.clear();
-        paper.project.importSVG(svgData, {
-            onLoad: function () {
-                paper.view.draw();
-            }
-        });
+    function restoreState(json) {
         clearSelection();
+        const layer = paper.project.activeLayer;
+        layer.removeChildren();
+        layer.importJSON(json);
+        paper.view.draw();
+        if (onRestore) onRestore();
     }
 
     function clearSelection() {
@@ -59,10 +66,12 @@ const Editor = (function () {
         let dragOffset = null;
 
         // Mouse handlers
+        let moveSaved = false;
         selectTool.onMouseDown = function (event) {
+            moveSaved = false;
             const hitResult = paper.project.hitTest(event.point, {
                 stroke: true,
-                tolerance: 12, // Larger for touch
+                tolerance: 12 / zoomLevel, // constant on-screen size at any zoom
                 fill: false
             });
             clearSelection();
@@ -85,21 +94,17 @@ const Editor = (function () {
 
         selectTool.onMouseDrag = function (event) {
             if (selectedItem && dragOffset) {
+                if (!moveSaved) {
+                    // Moves are undoable too.
+                    saveState();
+                    moveSaved = true;
+                }
                 selectedItem.position = event.point.subtract(dragOffset);
             }
         };
 
         selectTool.onMouseUp = function () {
             dragOffset = null;
-        };
-
-        selectTool.onKeyDown = function (event) {
-            if (selectedItem && (event.key === 'delete' || event.key === 'backspace')) {
-                saveState();
-                selectedItem.remove();
-                clearSelection();
-                paper.view.draw();
-            }
         };
 
         // Pan tool
@@ -125,29 +130,36 @@ const Editor = (function () {
         eraseTool = new paper.Tool();
         eraseTool.name = 'erase';
 
-        eraseTool.onMouseDown = function (event) {
-            const hitResult = paper.project.hitTest(event.point, {
+        // One undo step per erase stroke, saved only once something is actually erased.
+        let eraseSaved = false;
+        function eraseAt(point) {
+            const hitResult = paper.project.hitTest(point, {
                 stroke: true,
-                tolerance: 12, // Larger for touch
+                tolerance: 12 / zoomLevel, // constant on-screen size at any zoom
                 fill: false
             });
-            if (hitResult && hitResult.item) {
-                saveState();
+            if (hitResult && hitResult.item instanceof paper.Path) {
+                if (!eraseSaved) {
+                    saveState();
+                    eraseSaved = true;
+                }
                 hitResult.item.remove();
                 paper.view.draw();
+                if (onRestore) onRestore();
             }
+        }
+
+        eraseTool.onMouseDown = function (event) {
+            eraseSaved = false;
+            eraseAt(event.point);
         };
 
         eraseTool.onMouseDrag = function (event) {
-            const hitResult = paper.project.hitTest(event.point, {
-                stroke: true,
-                tolerance: 12, // Larger for touch
-                fill: false
-            });
-            if (hitResult && hitResult.item) {
-                hitResult.item.remove();
-                paper.view.draw();
-            }
+            eraseAt(event.point);
+        };
+
+        eraseTool.onMouseUp = function () {
+            eraseSaved = false;
         };
 
         // Add native touch event support for better mobile UX
@@ -200,7 +212,10 @@ const Editor = (function () {
                         isPinching = false;
                         const touch = e.touches[0];
                         const rect = canvas.getBoundingClientRect();
-                        const point = new paper.Point(touch.clientX - rect.left, touch.clientY - rect.top);
+                        const point = new paper.Point(
+                            touch.clientX - rect.left,
+                            touch.clientY - rect.top
+                        );
                         touchStartPoint = paper.view.viewToProject(point);
 
                         // Trigger appropriate tool handler
@@ -243,7 +258,10 @@ const Editor = (function () {
                         // Single-finger drag
                         const touch = e.touches[0];
                         const rect = canvas.getBoundingClientRect();
-                        const point = new paper.Point(touch.clientX - rect.left, touch.clientY - rect.top);
+                        const point = new paper.Point(
+                            touch.clientX - rect.left,
+                            touch.clientY - rect.top
+                        );
                         const touchPoint = paper.view.viewToProject(point);
 
                         // Trigger appropriate tool handler
@@ -329,6 +347,7 @@ const Editor = (function () {
                     onSelectionChange = callbacks.onSelectionChange || onSelectionChange;
                     onHistoryChange = callbacks.onHistoryChange || onHistoryChange;
                     onZoomChange = callbacks.onZoomChange || onZoomChange;
+                    onRestore = callbacks.onRestore || onRestore;
                 }
                 return;
             }
@@ -337,6 +356,7 @@ const Editor = (function () {
                 onSelectionChange = callbacks.onSelectionChange || null;
                 onHistoryChange = callbacks.onHistoryChange || null;
                 onZoomChange = callbacks.onZoomChange || null;
+                onRestore = callbacks.onRestore || null;
             }
             initTools();
             this.enableMouseWheelZoom();
@@ -389,8 +409,7 @@ const Editor = (function () {
 
         undo: function () {
             if (undoStack.length === 0) return;
-            const currentState = paper.project.exportSVG({ asString: true });
-            redoStack.push(currentState);
+            redoStack.push(snapshot());
             const prevState = undoStack.pop();
             restoreState(prevState);
             if (onHistoryChange) onHistoryChange();
@@ -398,8 +417,7 @@ const Editor = (function () {
 
         redo: function () {
             if (redoStack.length === 0) return;
-            const currentState = paper.project.exportSVG({ asString: true });
-            undoStack.push(currentState);
+            undoStack.push(snapshot());
             const nextState = redoStack.pop();
             restoreState(nextState);
             if (onHistoryChange) onHistoryChange();
@@ -487,6 +505,7 @@ const Editor = (function () {
                 selectedItem.remove();
                 clearSelection();
                 paper.view.draw();
+                if (onRestore) onRestore();
             }
         },
 

@@ -11,6 +11,8 @@
     let lastRenderResult = null;
     let autoGenTimer = null;
     let autoGenDelay = 300; // Adaptive delay for auto-generate
+    let contentRect = null; // Area of the canvas covered by the photo, inside the margin
+    let paperReady = false;
 
     // Background removal state
     let bgRemovalLibrary = null; // Lazy-loaded @imgly/background-removal
@@ -255,7 +257,7 @@
         var cInput = $('c-input');
         cInput.width = dim.widthPx;
         cInput.height = dim.heightPx;
-        var ctx = cInput.getContext('2d');
+        var ctx = cInput.getContext('2d', { willReadFrequently: true });
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, dim.widthPx, dim.heightPx);
 
@@ -289,12 +291,25 @@
             y = margin + (drawH - img.naturalHeight * scale) / 2 + yOffset;
         }
 
-        ctx.drawImage(img, x, y, img.naturalWidth * scale, img.naturalHeight * scale);
+        // Keep the photo inside the margin so nothing is traced in the plotter's safe area.
+        var imgW = img.naturalWidth * scale;
+        var imgH = img.naturalHeight * scale;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(margin, margin, drawW, drawH);
+        ctx.clip();
+        ctx.drawImage(img, x, y, imgW, imgH);
+        ctx.restore();
+
+        // The drawable area is where the photo and the margin box overlap.
+        var cx0 = Math.max(margin, x);
+        var cy0 = Math.max(margin, y);
+        var cx1 = Math.min(margin + drawW, x + imgW);
+        var cy1 = Math.min(margin + drawH, y + imgH);
+        contentRect = { x: cx0, y: cy0, w: Math.max(0, cx1 - cx0), h: Math.max(0, cy1 - cy0) };
 
         // Setup output canvas
         var cOutput = $('c-output');
-        cOutput.width = dim.widthPx;
-        cOutput.height = dim.heightPx;
         cOutput.style.width = dim.widthPx + 'px';
         cOutput.style.height = dim.heightPx + 'px';
 
@@ -302,8 +317,21 @@
         cInput.style.width = dim.widthPx + 'px';
         cInput.style.height = dim.heightPx + 'px';
 
-        // Setup Paper.js on the output canvas
-        paper.setup(cOutput);
+        // Set up Paper.js once; later size changes resize the same view instead of
+        // stacking extra projects and views on one canvas.
+        if (!paperReady) {
+            cOutput.width = dim.widthPx;
+            cOutput.height = dim.heightPx;
+            paper.setup(cOutput);
+            paperReady = true;
+        } else {
+            paper.project.activeLayer.removeChildren();
+            paper.view.viewSize = new paper.Size(dim.widthPx, dim.heightPx);
+            cOutput.style.width = dim.widthPx + 'px';
+            cOutput.style.height = dim.heightPx + 'px';
+            lastRenderResult = null;
+            $('layer-list').innerHTML = '';
+        }
 
         // Ensure canvas wrapper has explicit size and maintains aspect ratio
         var wrapper = $('canvas-wrapper');
@@ -315,7 +343,11 @@
         Editor.init({
             onSelectionChange: updateSelectionInfo,
             onHistoryChange: updateHistoryButtons,
-            onZoomChange: updateZoomLabel
+            onZoomChange: updateZoomLabel,
+            onRestore: function () {
+                updateLayers();
+                updateStats();
+            }
         });
 
         fitCanvasToView();
@@ -345,7 +377,8 @@
 
         try {
             // Import from CDN - uses ES modules
-            const module = await import('https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.4.5/dist/browser.mjs');
+            const module =
+                await import('https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.4.5/dist/browser.mjs');
             bgRemovalLibrary = module.removeBackground;
             updateBgRemovalStatus('Model loaded! Processing image...', true);
             return bgRemovalLibrary;
@@ -444,7 +477,8 @@
         $('btn-generate').disabled = true;
         setProgress(5, 'Processing...');
 
-        Editor.clearHistory();
+        // Regenerating can be undone back to the previous drawing.
+        if (liveGroups().length) Editor.saveSnapshot();
 
         // Don't reset zoom/pan - preserve user's view state during regeneration
 
@@ -456,7 +490,9 @@
             inputCanvas: $('c-input'),
             margin: readOption('opt-margin'),
             dpi: dim.dpi,
+            contentRect: contentRect,
             strokeColor: readOption('opt-stroke-color'),
+            strokeWidth: readOption('opt-stroke-width'),
             onProgress: function (pct) {
                 setProgress(pct, 'Processing... ' + pct + '%');
             }
@@ -499,19 +535,23 @@
 
         // Call appropriate renderer - all are async and yield to keep UI responsive
         var renderPromise;
-        if (renderMode === 'stippling') {
-            renderPromise = LineRender.renderStippling(options);
-        } else if (renderMode === 'blind-contour') {
-            renderPromise = LineRender.renderBlindContour(options);
-        } else {
-            renderPromise = LineRender.render(options);
+        try {
+            if (renderMode === 'stippling') {
+                renderPromise = LineRender.renderStippling(options);
+            } else if (renderMode === 'blind-contour') {
+                renderPromise = LineRender.renderBlindContour(options);
+            } else {
+                renderPromise = LineRender.render(options);
+            }
+        } catch (e) {
+            renderPromise = Promise.reject(e);
         }
 
         renderPromise
             .then(function (result) {
                 lastRenderResult = result;
                 var weightVar = readOption('opt-weight-var');
-                if (weightVar > 0) {
+                if (weightVar > 0 && renderMode !== 'stippling') {
                     applyWeightVariation(
                         result,
                         $('c-input'),
@@ -521,52 +561,96 @@
                 }
                 updateStats(result);
                 updateLayers(result);
-                Editor.saveSnapshot();
-                processing = false;
-                $('btn-generate').disabled = false;
-                setProgress(0);
+                // Hide the photo overlay so the drawing itself is visible.
+                $('c-input').classList.add('hide-source');
+                $('btn-toggle-source').classList.remove('active');
+                if (!result.totalPaths) {
+                    showNotice(
+                        'No lines found. Try widening the threshold range or lowering Min Points.'
+                    );
+                }
             })
             .catch(function (err) {
                 console.error('Render error:', err);
+                var msg = err && err.message ? err.message : String(err);
+                showNotice('Generate failed: ' + msg + '. Try a lower DPI or fewer levels.');
+            })
+            .finally(function () {
                 processing = false;
                 $('btn-generate').disabled = false;
                 setProgress(0);
             });
     }
 
+    // Short-lived message in the progress bar area, instead of silent failures.
+    var noticeTimer = null;
+    function showNotice(text) {
+        var bar = $('progress-bar');
+        var label = $('progress-text');
+        if (!bar || !label) return;
+        clearTimeout(noticeTimer);
+        show(bar);
+        $('progress-fill').style.width = '0%';
+        label.textContent = text;
+        noticeTimer = setTimeout(function () {
+            if (!processing) hide(bar);
+        }, 5000);
+    }
+
+    // The groups currently on the canvas (reflects erasing, moving and undo).
+    function liveGroups() {
+        if (!paper.project) return [];
+        return paper.project.activeLayer.children.filter(function (item) {
+            return item instanceof paper.Group;
+        });
+    }
+
     // ── Stats + Layers ──
     function updateStats(result) {
-        $('stat-paths').textContent = result.totalPaths;
-        $('stat-points').textContent = result.totalPoints;
-        $('stat-time').textContent = result.renderTimeMs + 'ms';
+        var groups = liveGroups();
+        var paths = 0;
+        var points = 0;
+        groups.forEach(function (g) {
+            if (!g.visible) return;
+            g.children.forEach(function (p) {
+                if (p.segments) {
+                    paths++;
+                    points += p.segments.length;
+                }
+            });
+        });
+        $('stat-paths').textContent = paths;
+        $('stat-points').textContent = points;
+        if (result) $('stat-time').textContent = result.renderTimeMs + 'ms';
         $('stat-gpu').textContent = readOption('opt-gpu') && GPUProcessor.available ? 'On' : 'Off';
 
         var dim = getCanvasDimensions();
-        var est = LineRender.estimatePlotTime(result.groups, dim.dpi);
+        var est = LineRender.estimatePlotTime(groups, dim.dpi);
         $('stat-plot-time').textContent = est.formatted;
         $('stat-draw-dist').textContent = est.drawDistM + ' m';
         $('stat-travel-dist').textContent = est.travelDistM + ' m';
         $('stat-pen-lifts').textContent = est.penLifts;
     }
 
-    function updateLayers(result) {
+    function updateLayers() {
         const list = $('layer-list');
         list.innerHTML = '';
-        result.groups.forEach(function (group, i) {
+        liveGroups().forEach(function (group, i) {
             const item = document.createElement('div');
             item.className = 'layer-item';
-            item.innerHTML =
-                '<span class="layer-color" style="background:' +
-                (readOption('opt-stroke-color') || '#313639') +
-                '"></span>' +
-                '<span class="layer-name">' +
-                group.name +
-                '</span>' +
-                '<button class="layer-toggle" data-idx="' +
-                i +
-                '" title="Toggle visibility">' +
-                (group.visible ? '&#9673;' : '&#9675;') +
-                '</button>';
+            const swatch = document.createElement('span');
+            swatch.className = 'layer-color';
+            swatch.style.background = readOption('opt-stroke-color') || '#313639';
+            const label = document.createElement('span');
+            label.className = 'layer-name';
+            label.textContent = group.name || 'Layer ' + (i + 1);
+            const toggle = document.createElement('button');
+            toggle.className = 'layer-toggle' + (group.visible ? '' : ' hidden');
+            toggle.title = 'Toggle visibility';
+            toggle.innerHTML = group.visible ? '&#9673;' : '&#9675;';
+            item.appendChild(swatch);
+            item.appendChild(label);
+            item.appendChild(toggle);
 
             item.querySelector('.layer-toggle').addEventListener('click', function (e) {
                 e.stopPropagation();
@@ -575,6 +659,7 @@
                 if (!group.visible) this.classList.add('hidden');
                 else this.classList.remove('hidden');
                 paper.view.draw();
+                updateStats();
             });
 
             item.addEventListener('click', function () {
@@ -630,217 +715,255 @@
     }
 
     // ── Export ──
-    function exportPNG() {
-        const canvas = $('c-output');
-        const link = document.createElement('a');
-        const now = new Date();
-        const ts =
-            now.getHours().toString().padStart(2, '0') +
-            '.' +
-            now.getMinutes().toString().padStart(2, '0') +
-            '.' +
-            now.getSeconds().toString().padStart(2, '0');
-        link.download = 'LineDrawing-' + ts + '.png';
-        link.href = canvas.toDataURL('image/png');
+    function timestamp() {
+        var now = new Date();
+        return [now.getHours(), now.getMinutes(), now.getSeconds()]
+            .map(function (n) {
+                return String(n).padStart(2, '0');
+            })
+            .join('.');
+    }
+
+    function sizeLabel(dim) {
+        return (
+            dim.widthIn.toString().replace('.', '_') +
+            'x' +
+            dim.heightIn.toString().replace('.', '_') +
+            'in'
+        );
+    }
+
+    function download(blob, filename) {
+        var url = URL.createObjectURL(blob);
+        var link = document.createElement('a');
+        link.download = filename;
+        link.href = url;
+        document.body.appendChild(link);
         link.click();
+        link.remove();
+        // Revoking immediately can cancel large downloads in some browsers.
+        setTimeout(function () {
+            URL.revokeObjectURL(url);
+        }, 4000);
+    }
+
+    function hasDrawing() {
+        var any = liveGroups().some(function (g) {
+            return g.visible && g.children.length;
+        });
+        if (!any) showNotice('Generate a drawing first.');
+        return any;
+    }
+
+    function escapeXml(s) {
+        return String(s).replace(/[&<>"']/g, function (c) {
+            return '&#' + c.charCodeAt(0) + ';';
+        });
+    }
+
+    /**
+     * Build a plotter-ready SVG: physical size in inches, a viewBox in canvas
+     * pixels, only visible groups, and each group as an Inkscape layer so the
+     * AxiDraw extension, vpype and Saxi can plot or swap pens per layer.
+     * layers: [{ name, groups[], color? }]
+     */
+    function buildSVG(layers, opts) {
+        opts = opts || {};
+        var dim = getCanvasDimensions();
+        var parts = [
+            '<?xml version="1.0" encoding="UTF-8"?>',
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" ' +
+                'width="' +
+                dim.widthIn +
+                'in" height="' +
+                dim.heightIn +
+                'in" ' +
+                'viewBox="0 0 ' +
+                dim.widthPx +
+                ' ' +
+                dim.heightPx +
+                '">'
+        ];
+        if (opts.background) {
+            parts.push(
+                '<rect width="100%" height="100%" fill="' + escapeXml(opts.background) + '"/>'
+            );
+        }
+        layers.forEach(function (layer, i) {
+            var inner = '';
+            layer.groups.forEach(function (g) {
+                if (!g.visible) return;
+                g.children.forEach(function (p) {
+                    if (!p.segments || p.segments.length < 2) return;
+                    var c = p.clone({ insert: false });
+                    c.selected = false;
+                    if (layer.color) c.strokeColor = layer.color;
+                    c.fillColor = null;
+                    inner += c.exportSVG({ asString: true, precision: 2 });
+                });
+            });
+            if (!inner) return;
+            parts.push(
+                '<g inkscape:groupmode="layer" inkscape:label="' +
+                    (i + 1) +
+                    ' ' +
+                    escapeXml(layer.name) +
+                    '" ' +
+                    'fill="none" stroke-linecap="round" stroke-linejoin="round">' +
+                    inner +
+                    '</g>'
+            );
+        });
+        parts.push('</svg>');
+        return parts.join('\n');
+    }
+
+    function backgroundForExport() {
+        var bg = readOption('opt-background');
+        if (bg === 'transparent') return null;
+        if (bg === 'custom') return readOption('opt-bg-color');
+        return '#ffffff';
+    }
+
+    function exportPNG() {
+        if (!hasDrawing()) return;
+        var dim = getCanvasDimensions();
+        // Rasterize from the vector drawing so the PNG is the full page at full
+        // resolution, whatever the current zoom and pan are.
+        var svg = buildSVG(
+            liveGroups().map(function (g) {
+                return { name: g.name, groups: [g] };
+            }),
+            { background: backgroundForExport() }
+        ).replace(
+            /width="[^"]+in" height="[^"]+in"/,
+            'width="' + dim.widthPx + '" height="' + dim.heightPx + '"'
+        );
+        var img = new Image();
+        var url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+        img.onload = function () {
+            var c = document.createElement('canvas');
+            c.width = dim.widthPx;
+            c.height = dim.heightPx;
+            c.getContext('2d').drawImage(img, 0, 0);
+            URL.revokeObjectURL(url);
+            c.toBlob(function (blob) {
+                if (blob) download(blob, 'LineDrawing-' + timestamp() + '.png');
+                else showNotice('PNG export failed. Try a lower DPI.');
+            }, 'image/png');
+        };
+        img.onerror = function () {
+            URL.revokeObjectURL(url);
+            showNotice('PNG export failed. Try a lower DPI.');
+        };
+        img.src = url;
     }
 
     function exportSVG() {
+        if (!hasDrawing()) return;
         var dim = getCanvasDimensions();
-        var svgNode = paper.project.exportSVG({ asString: false });
-
-        // Set physical dimensions so pen plotters interpret real-world size
-        svgNode.setAttribute('width', dim.widthIn + 'in');
-        svgNode.setAttribute('height', dim.heightIn + 'in');
-        svgNode.setAttribute('viewBox', '0 0 ' + dim.widthPx + ' ' + dim.heightPx);
-
-        // Serialize to string
-        var serializer = new XMLSerializer();
-        var svgStr = serializer.serializeToString(svgNode);
-
-        var blob = new Blob([svgStr], { type: 'image/svg+xml' });
-        var url = URL.createObjectURL(blob);
-        var link = document.createElement('a');
-        var wLabel = dim.widthIn.toString().replace('.', '_');
-        var hLabel = dim.heightIn.toString().replace('.', '_');
-        link.download = 'LineDrawing-' + wLabel + 'x' + hLabel + 'in.svg';
-        link.href = url;
-        link.click();
-        URL.revokeObjectURL(url);
+        var svg = buildSVG(
+            liveGroups().map(function (g) {
+                return { name: g.name, groups: [g] };
+            })
+        );
+        download(
+            new Blob([svg], { type: 'image/svg+xml' }),
+            'LineDrawing-' + sizeLabel(dim) + '.svg'
+        );
     }
 
+    /**
+     * Multi-colour export: one SVG with up to three pen layers (light, mid,
+     * dark), splitting the contour levels in order. Plot layer by layer and
+     * swap pens between them.
+     */
     function exportMultiColorLayers() {
-        if (!lastRenderResult || !lastRenderResult.groups) {
-            alert('Please generate a drawing first');
+        if (!hasDrawing()) return;
+        var groups = liveGroups().filter(function (g) {
+            return g.visible && g.children.length;
+        });
+        if (groups.length < 2) {
+            showNotice(
+                'Multi-colour export needs at least 2 layers. Increase Contour Levels or turn on hatching.'
+            );
             return;
         }
-
-        // Only works for line mode with multiple threshold levels
-        var renderMode = readOption('opt-render-mode') || 'lines';
-        if (renderMode !== 'lines') {
-            alert('Multi-color layer export only works in Lines mode');
-            return;
-        }
-
-        var levels = readOption('opt-levels') || 1;
-        if (levels < 2) {
-            alert('Need at least 2 contour levels for multi-color export.\nIncrease "Contour Levels" and regenerate.');
-            return;
-        }
-
         var dim = getCanvasDimensions();
-
-        // Split groups into 3 color layers (light/mid/dark)
-        var layerCount = Math.min(3, levels);
-        var groupsPerLayer = Math.ceil(lastRenderResult.groups.length / layerCount);
-
-        var colorNames = ['light', 'mid', 'dark'];
-        var colorValues = ['#808080', '#404040', '#000000']; // Gray to black
-
-        // Export each layer as separate SVG with staggered downloads
-        // (mobile browsers block rapid sequential downloads)
-        function exportLayer(layer) {
-            var startIdx = layer * groupsPerLayer;
-            var endIdx = Math.min(startIdx + groupsPerLayer, lastRenderResult.groups.length);
-
-            // Create temporary project for this layer
-            var tempProject = new paper.Project();
-
-            // Add groups for this layer
-            for (var i = startIdx; i < endIdx; i++) {
-                var group = lastRenderResult.groups[i];
-                if (group.visible) {
-                    var clonedGroup = group.clone();
-                    clonedGroup.strokeColor = colorValues[layer];
-                    tempProject.activeLayer.addChild(clonedGroup);
-                }
-            }
-
-            // Export layer as SVG
-            var svgNode = tempProject.exportSVG({ asString: false });
-            svgNode.setAttribute('width', dim.widthIn + 'in');
-            svgNode.setAttribute('height', dim.heightIn + 'in');
-            svgNode.setAttribute('viewBox', '0 0 ' + dim.widthPx + ' ' + dim.heightPx);
-
-            var serializer = new XMLSerializer();
-            var svgStr = serializer.serializeToString(svgNode);
-            var blob = new Blob([svgStr], { type: 'image/svg+xml' });
-            var url = URL.createObjectURL(blob);
-            var link = document.createElement('a');
-            var wLabel = dim.widthIn.toString().replace('.', '_');
-            var hLabel = dim.heightIn.toString().replace('.', '_');
-            link.download = 'LineDrawing-' + wLabel + 'x' + hLabel + 'in-' + colorNames[layer] + '.svg';
-            link.href = url;
-            link.click();
-            URL.revokeObjectURL(url);
-
-            // Clean up temp project
-            tempProject.remove();
-
-            // Restore original project as active
-            paper.project = paper.projects[0];
-        }
-
-        // Stagger downloads with 500ms delay to avoid mobile browser blocking
-        for (var layer = 0; layer < layerCount; layer++) {
-            (function (l) {
-                setTimeout(function () {
-                    exportLayer(l);
-                    if (l === layerCount - 1) {
-                        alert('Exported ' + layerCount + ' color layers:\n' + colorNames.slice(0, layerCount).join(', '));
-                    }
-                }, l * 500);
-            })(layer);
-        }
+        var count = Math.min(3, groups.length);
+        var names = ['light', 'mid', 'dark'].slice(3 - count);
+        var colors = ['#9a9a9a', '#555555', '#000000'].slice(3 - count);
+        var layers = names.map(function (n, i) {
+            return { name: n + ' pen', color: colors[i], groups: [] };
+        });
+        // Spread levels evenly across pens (4 levels over 3 pens → 2/1/1, not 2/2/0).
+        groups.forEach(function (g, i) {
+            layers[Math.floor((i * count) / groups.length)].groups.push(g);
+        });
+        download(
+            new Blob([buildSVG(layers)], { type: 'image/svg+xml' }),
+            'LineDrawing-' + sizeLabel(dim) + '-' + count + 'pens.svg'
+        );
+        showNotice(
+            'Saved one SVG with ' + count + ' pen layers. Plot each layer with its own pen.'
+        );
     }
 
     function exportGCode() {
-        if (!lastRenderResult || !lastRenderResult.groups) {
-            alert('Please generate a drawing first');
-            return;
-        }
-
+        if (!hasDrawing()) return;
         var dim = getCanvasDimensions();
         var dpi = dim.dpi;
-
-        // G-code header
-        var gcode = [];
-        gcode.push('; Line Drawing Studio G-code Export');
-        gcode.push('; Dimensions: ' + dim.widthIn + '" x ' + dim.heightIn + '" @ ' + dpi + ' DPI');
-        gcode.push('; Generated: ' + new Date().toISOString());
-        gcode.push('');
-        gcode.push('G21 ; Set units to millimeters');
-        gcode.push('G90 ; Absolute positioning');
-        gcode.push('M3 S0 ; Pen up');
-        gcode.push('G0 Z5 ; Lift pen to safe height');
-        gcode.push('G0 X0 Y0 ; Move to origin');
-        gcode.push('');
-
-        var pathCount = 0;
-        var moveCount = 0;
-
-        // Convert pixels to mm (1 inch = 25.4mm)
-        function pxToMm(px) {
+        var heightMm = (dim.heightPx / dpi) * 25.4;
+        // Canvas y runs down; machine Y runs up. Flip so the plot isn't mirrored.
+        function mmX(px) {
             return ((px / dpi) * 25.4).toFixed(3);
         }
+        function mmY(py) {
+            return (heightMm - (py / dpi) * 25.4).toFixed(3);
+        }
+        var flattenTol = Math.max(0.25, dpi / 400);
 
-        // Process each group
-        lastRenderResult.groups.forEach(function (group) {
+        var g = [];
+        g.push('; Line Drawing Studio G-code');
+        g.push('; Page: ' + dim.widthIn + 'in x ' + dim.heightIn + 'in, origin bottom-left');
+        g.push('; Pen up = M3 S0, pen down = M3 S1000 (servo pen lift). Adjust for your machine.');
+        g.push('G21 ; millimetres');
+        g.push('G90 ; absolute positioning');
+        g.push('M3 S0 ; pen up');
+        g.push('G0 X0 Y0');
+        var paths = 0;
+
+        liveGroups().forEach(function (group) {
             if (!group.visible) return;
-
-            gcode.push('; Group: ' + group.name);
-
+            g.push('; ' + (group.name || 'Layer'));
             group.children.forEach(function (path) {
-                if (!path.segments || path.segments.length === 0) return;
-
-                pathCount++;
-                gcode.push('; Path ' + pathCount);
-
-                // Move to start point (pen up)
-                var start = path.segments[0].point;
-                gcode.push('M3 S0 ; Pen up');
-                gcode.push('G0 X' + pxToMm(start.x) + ' Y' + pxToMm(start.y) + ' ; Move to start');
-                gcode.push('M3 S1000 ; Pen down');
-                moveCount++;
-
-                // Draw path segments (pen down)
-                for (var i = 1; i < path.segments.length; i++) {
-                    var pt = path.segments[i].point;
-                    gcode.push('G1 X' + pxToMm(pt.x) + ' Y' + pxToMm(pt.y) + ' F3000');
+                if (!path.segments || path.segments.length < 2) return;
+                // Flatten curves so smoothing survives in G-code, which only has straight moves.
+                var flat = path.clone({ insert: false });
+                flat.flatten(flattenTol);
+                var segs = flat.segments;
+                if (!segs.length) return;
+                paths++;
+                var s = segs[0].point;
+                g.push('G0 X' + mmX(s.x) + ' Y' + mmY(s.y));
+                g.push('M3 S1000 ; pen down');
+                var line = [];
+                for (var i = 1; i < segs.length; i++) {
+                    var p = segs[i].point;
+                    line.push('G1 X' + mmX(p.x) + ' Y' + mmY(p.y) + (i === 1 ? ' F3000' : ''));
                 }
-
-                // Close path if needed
-                if (path.closed) {
-                    gcode.push('G1 X' + pxToMm(start.x) + ' Y' + pxToMm(start.y) + ' F3000 ; Close path');
-                }
-
-                gcode.push('M3 S0 ; Pen up');
-                gcode.push('');
+                if (flat.closed) line.push('G1 X' + mmX(s.x) + ' Y' + mmY(s.y));
+                g.push.apply(g, line);
+                g.push('M3 S0 ; pen up');
             });
         });
-
-        // G-code footer
-        gcode.push('; Plotting complete');
-        gcode.push('M3 S0 ; Pen up');
-        gcode.push('G0 Z5 ; Lift pen');
-        gcode.push('G0 X0 Y0 ; Return to origin');
-        gcode.push('M2 ; End program');
-        gcode.push('');
-        gcode.push('; Statistics:');
-        gcode.push('; Total paths: ' + pathCount);
-        gcode.push('; Total moves: ' + moveCount);
-
-        // Download G-code file
-        var gcodeStr = gcode.join('\n');
-        var blob = new Blob([gcodeStr], { type: 'text/plain' });
-        var url = URL.createObjectURL(blob);
-        var link = document.createElement('a');
-        var wLabel = dim.widthIn.toString().replace('.', '_');
-        var hLabel = dim.heightIn.toString().replace('.', '_');
-        link.download = 'LineDrawing-' + wLabel + 'x' + hLabel + 'in.gcode';
-        link.href = url;
-        link.click();
-        URL.revokeObjectURL(url);
+        g.push('G0 X0 Y0');
+        g.push('M2');
+        g.push('; ' + paths + ' paths');
+        download(
+            new Blob([g.join('\n')], { type: 'text/plain' }),
+            'LineDrawing-' + sizeLabel(dim) + '.gcode'
+        );
     }
 
     // ── Panel toggle ──
@@ -974,7 +1097,8 @@
             $('opt-image-x').value = 0;
             $('opt-image-y').value = 0;
             // Update slider displays
-            document.querySelector('.slider-value[data-for="opt-image-scale"]').textContent = '100%';
+            document.querySelector('.slider-value[data-for="opt-image-scale"]').textContent =
+                '100%';
             document.querySelector('.slider-value[data-for="opt-image-x"]').textContent = '0%';
             document.querySelector('.slider-value[data-for="opt-image-y"]').textContent = '0%';
             if (imageLoaded) setupCanvas();
@@ -1000,7 +1124,13 @@
     function setControlValue(id, val) {
         var el = $(id);
         if (!el) return;
+        if (el.type === 'checkbox') {
+            el.checked = !!val;
+            el.dispatchEvent(new Event('change'));
+            return;
+        }
         el.value = val;
+        if (el.tagName === 'SELECT') el.dispatchEvent(new Event('change'));
         var span = document.querySelector('.slider-value[data-for="' + id + '"]');
         if (span) {
             var suffix = span.getAttribute('data-suffix') || '';
@@ -1073,8 +1203,6 @@
         setControlValue('opt-levels', levels);
         setControlValue('opt-min-points', minPoints);
 
-        $('opt-preset').value = 'custom';
-
         // Generate immediately
         generate();
     }
@@ -1105,7 +1233,8 @@
 
                 // Estimate edge strength (simple gradient)
                 if (i > w * 4 && i < pixels.length - w * 4) {
-                    var nextLum = (pixels[i + 4] * 77 + pixels[i + 5] * 150 + pixels[i + 6] * 29) >> 8;
+                    var nextLum =
+                        (pixels[i + 4] * 77 + pixels[i + 5] * 150 + pixels[i + 6] * 29) >> 8;
                     totalEdgeStrength += Math.abs(nextLum - lum);
                 }
             }
@@ -1214,8 +1343,6 @@
         setControlValue('opt-hatch-brightness', hatchBrightness);
         setControlValue('opt-weight-var', weightVar);
 
-        $('opt-preset').value = 'custom';
-
         // Generate immediately
         generate();
     }
@@ -1231,11 +1358,22 @@
         result.groups.forEach(function (group) {
             for (var i = 0; i < group.children.length; i++) {
                 var path = group.children[i];
-                if (!path.bounds || path.bounds.width === 0) continue;
-                var cx = Math.round(Math.max(0, Math.min(w - 1, path.bounds.center.x)));
-                var cy = Math.round(Math.max(0, Math.min(h - 1, path.bounds.center.y)));
-                var idx = (cy * w + cx) * 4;
-                var b = pixels[idx] * 0.299 + pixels[idx + 1] * 0.587 + pixels[idx + 2] * 0.114;
+                if (!path.segments || !path.segments.length) continue;
+                // Average the tone along the path itself, not at its bounding-box centre
+                // (which for a loop is often a different region of the photo).
+                var segs = path.segments;
+                var step = Math.max(1, Math.floor(segs.length / 16));
+                var sum = 0;
+                var n = 0;
+                for (var k = 0; k < segs.length; k += step) {
+                    var pt = segs[k].point;
+                    var cx = Math.round(Math.max(0, Math.min(w - 1, pt.x)));
+                    var cy = Math.round(Math.max(0, Math.min(h - 1, pt.y)));
+                    var idx = (cy * w + cx) * 4;
+                    sum += pixels[idx] * 0.299 + pixels[idx + 1] * 0.587 + pixels[idx + 2] * 0.114;
+                    n++;
+                }
+                var b = n ? sum / n : 255;
                 // Darker areas → thicker strokes
                 path.strokeWidth = baseWidth * (1 + variation * (1 - b / 255));
             }
@@ -1590,7 +1728,9 @@
     function setupKeyboard() {
         document.addEventListener('keydown', function (e) {
             // Ignore if typing in an input
-            if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+            if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) || e.target.isContentEditable)
+                return;
+            if (!paper.project) return;
 
             if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
                 e.preventDefault();
