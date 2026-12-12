@@ -314,7 +314,7 @@ const LineRender = (function () {
         });
         group.strokeColor = style.strokeColor;
         group.strokeWidth = style.strokeWidth;
-        group.strokeScaling = false;
+        group.strokeScaling = true;
         group.strokeCap = 'round';
         group.strokeJoin = 'round';
         group.fillColor = null;

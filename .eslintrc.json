@@ -35,7 +35,14 @@
       "globals": {
         "LineRender": "readonly",
         "Editor": "readonly",
-        "GPUProcessor": "readonly"
+        "GPUProcessor": "readonly",
+        "Patterns": "readonly"
+      }
+    },
+    {
+      "files": ["js/patterns.js"],
+      "rules": {
+        "no-unused-vars": "off"
       }
     },
     {
