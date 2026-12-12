@@ -18,11 +18,11 @@
             crossorigin="anonymous"
             referrerpolicy="no-referrer"
         ></script>
-        <script src="./js/opencv.js" type="text/javascript" defer></script>
         <script src="./js/simplify.js" type="text/javascript"></script>
         <script src="./js/gpu.js" type="text/javascript"></script>
         <script src="./js/editor.js" type="text/javascript"></script>
         <script src="./js/LineRender.js" type="text/javascript"></script>
+        <script src="./js/patterns.js" type="text/javascript"></script>
         <script src="./js/script.js" defer></script>
     </head>
     <body>
@@ -30,7 +30,7 @@
         <div id="loading-overlay">
             <div class="loader-content">
                 <div class="spinner"></div>
-                <p id="loading-text">Initializing OpenCV...</p>
+                <p id="loading-text">Loading...</p>
             </div>
         </div>
 
@@ -217,8 +217,39 @@
             <!-- Left sidebar: controls -->
             <aside id="sidebar-left">
                 <button id="btn-sidebar-close" class="sidebar-close-btn" title="Close">&times;</button>
+                <!-- What to draw from: a photo, or a generated pattern -->
+                <div class="mode-switch" role="group" aria-label="Draw from">
+                    <button id="mode-photo" class="mode-btn active" data-mode="photo" aria-pressed="true">
+                        Photo
+                    </button>
+                    <button id="mode-pattern" class="mode-btn" data-mode="pattern" aria-pressed="false">
+                        Pattern
+                    </button>
+                </div>
+
+                <!-- Pattern generators (Pattern mode) -->
+                <section class="panel" data-mode-only="pattern" style="display: none">
+                    <h3 class="panel-title" data-toggle="panel-pattern">Pattern</h3>
+                    <div class="panel-body" id="panel-pattern">
+                        <div id="pattern-gens" class="pattern-gens" role="group" aria-label="Pattern type"></div>
+                        <label class="control-label">
+                            Preset
+                            <select id="opt-pattern-preset"></select>
+                        </label>
+                        <label class="control-label">
+                            Seed
+                            <div class="seed-row">
+                                <input type="number" id="opt-seed" min="0" max="999999" step="1" value="4127" />
+                                <button id="btn-reseed" class="ld-btn" type="button">New seed</button>
+                            </div>
+                        </label>
+                        <div id="pattern-params"></div>
+                        <p id="pattern-note" class="pattern-note" style="display: none"></p>
+                    </div>
+                </section>
+
                 <!-- Presets -->
-                <div class="sidebar-presets">
+                <div class="sidebar-presets" data-mode-only="photo">
                     <label class="control-label">Presets</label>
                     <div id="preset-buttons" class="preset-buttons-container">
                         <!-- Dynamically populated by updatePresetButtons() -->
@@ -226,7 +257,7 @@
                 </div>
 
                 <!-- Image source -->
-                <section class="panel">
+                <section class="panel" data-mode-only="photo">
                     <h3 class="panel-title" data-toggle="panel-source">Source Image</h3>
                     <div class="panel-body" id="panel-source">
                         <div class="image-drop-zone" id="drop-zone">
@@ -301,7 +332,7 @@
                 </section>
 
                 <!-- Processing settings -->
-                <section class="panel">
+                <section class="panel" data-mode-only="photo">
                     <h3 class="panel-title" data-toggle="panel-processing">Processing</h3>
                     <div class="panel-body" id="panel-processing">
                         <label class="control-label">
@@ -310,8 +341,13 @@
                                 <option value="lines">Lines (Contours)</option>
                                 <option value="blind-contour">Blind Contour (Single Line)</option>
                                 <option value="stippling">Stippling (Dots)</option>
+                                <option value="squiggle">Squiggle (One Line)</option>
+                                <option value="spiral">Spiral (One Line)</option>
                             </select>
                         </label>
+
+                        <!-- Squiggle and spiral options (built from the pattern settings) -->
+                        <div id="wave-options" style="display: none"></div>
 
                         <!-- Stippling options (hidden by default) -->
                         <div id="stippling-options" style="display: none">
@@ -345,6 +381,7 @@
                             </label>
                         </div>
 
+                        <div id="contour-options">
                         <div class="toggle-row">
                             <label>GPU Acceleration</label>
                             <label class="switch">
@@ -412,11 +449,12 @@
                         <button id="btn-auto-settings" class="auto-tune-btn" style="margin-top: 8px; background: linear-gradient(135deg, var(--accent) 0%, #9333ea 100%);">
                             ✨ Auto Settings (All)
                         </button>
+                        </div>
                     </div>
                 </section>
 
                 <!-- Line optimization -->
-                <section class="panel">
+                <section class="panel" id="section-lines" data-mode-only="photo">
                     <h3 class="panel-title" data-toggle="panel-lines">Line Optimization</h3>
                     <div class="panel-body" id="panel-lines">
                         <label class="control-label">
@@ -469,7 +507,7 @@
                 </section>
 
                 <!-- Hatching -->
-                <section class="panel">
+                <section class="panel" id="section-hatching" data-mode-only="photo">
                     <h3 class="panel-title" data-toggle="panel-hatching">Hatching</h3>
                     <div class="panel-body" id="panel-hatching">
                         <label class="control-label">
@@ -574,22 +612,43 @@
                             </div>
                         </label>
                         <label class="control-label">
-                            Stroke Width
+                            Pen Width
                             <div class="slider-row">
                                 <input
                                     type="range"
                                     id="opt-stroke-width"
-                                    min="0.1"
-                                    max="5"
-                                    step="0.1"
-                                    value="0.8"
+                                    min="0.05"
+                                    max="2"
+                                    step="0.05"
+                                    value="0.3"
                                 />
-                                <span class="slider-value" data-for="opt-stroke-width">0.8</span>
+                                <span class="slider-value" data-for="opt-stroke-width" data-suffix=" mm">0.3 mm</span>
                             </div>
                         </label>
                         <label class="control-label">
-                            Stroke Color
-                            <input type="color" id="opt-stroke-color" value="#313639" />
+                            Pens
+                            <select id="opt-pens">
+                                <option value="1" selected>1 pen</option>
+                                <option value="2">2 pens</option>
+                                <option value="3">3 pens</option>
+                            </select>
+                        </label>
+                        <label class="control-label">
+                            Pen Colors
+                            <div class="pen-colors">
+                                <input type="color" id="opt-stroke-color" value="#313639" aria-label="Pen 1 color" />
+                                <input type="color" id="opt-pen2-color" value="#d6341c" aria-label="Pen 2 color" style="display: none" />
+                                <input type="color" id="opt-pen3-color" value="#1f4fbf" aria-label="Pen 3 color" style="display: none" />
+                            </div>
+                        </label>
+                        <label class="control-label" id="pen-split-row" style="display: none">
+                            Split Between Pens
+                            <select id="opt-pen-split">
+                                <option value="alt">Take turns</option>
+                                <option value="bands">Top to bottom bands</option>
+                                <option value="regions" selected>Soft regions</option>
+                                <option value="layer">By layer</option>
+                            </select>
                         </label>
                         <label class="control-label">
                             Weight Variation
@@ -608,12 +667,21 @@
                         <label class="control-label">
                             Background
                             <select id="opt-background">
-                                <option value="paper">Paper Texture</option>
-                                <option value="white">White</option>
+                                <option value="white" selected>White paper</option>
+                                <option value="cream">Cream paper</option>
+                                <option value="kraft">Kraft paper</option>
+                                <option value="black">Black paper</option>
                                 <option value="transparent">Transparent</option>
                                 <option value="custom">Custom Color</option>
                             </select>
                         </label>
+                        <div class="toggle-row">
+                            <label for="opt-ink-preview">Ink Preview</label>
+                            <label class="switch">
+                                <input type="checkbox" id="opt-ink-preview" />
+                                <span class="slider"></span>
+                            </label>
+                        </div>
                         <label class="control-label" id="bg-color-row" style="display: none">
                             Background Color
                             <input type="color" id="opt-bg-color" value="#ffffff" />
@@ -629,42 +697,48 @@
                             Paper Preset
                             <select id="opt-paper-preset">
                                 <option value="custom">Custom</option>
-                                <option value="4x6" selected>Postcard (4 x 6 in)</option>
-                                <option value="6x4">Postcard Landscape (6 x 4 in)</option>
-                                <option value="5x7">5 x 7 in</option>
-                                <option value="8.5x11">Letter (8.5 x 11 in)</option>
-                                <option value="11x17">Tabloid (11 x 17 in)</option>
-                                <option value="8.27x11.69">A4 (210 x 297 mm)</option>
-                                <option value="11.69x16.54">A3 (297 x 420 mm)</option>
-                                <option value="6x6">6 x 6 in</option>
-                                <option value="8x8">8 x 8 in</option>
-                                <option value="8x10">8 x 10 in</option>
-                                <option value="12x12">12 x 12 in</option>
-                                <option value="18x24">18 x 24 in</option>
-                                <option value="24x36">24 x 36 in</option>
+                                <option value="148x210">A5 (148 x 210 mm)</option>
+                                <option value="210x297" selected>A4 (210 x 297 mm)</option>
+                                <option value="297x420">A3 (297 x 420 mm)</option>
+                                <option value="101.6x152.4">Postcard (4 x 6 in)</option>
+                                <option value="127x177.8">5 x 7 in</option>
+                                <option value="215.9x279.4">Letter (8.5 x 11 in)</option>
+                                <option value="228.6x304.8">9 x 12 in</option>
+                                <option value="279.4x431.8">Tabloid (11 x 17 in)</option>
+                                <option value="200x200">Square (200 x 200 mm)</option>
+                                <option value="203.2x254">8 x 10 in</option>
+                                <option value="304.8x304.8">12 x 12 in</option>
+                                <option value="457.2x609.6">18 x 24 in</option>
+                            </select>
+                        </label>
+                        <label class="control-label">
+                            Units
+                            <select id="opt-units">
+                                <option value="mm" selected>Millimetres</option>
+                                <option value="in">Inches</option>
                             </select>
                         </label>
                         <div class="dimensions-row">
                             <label class="control-label dim-input">
-                                Width (in)
+                                Width (<span class="unit-label">mm</span>)
                                 <input
                                     type="number"
-                                    id="opt-width-in"
-                                    value="4"
-                                    min="1"
-                                    max="48"
-                                    step="0.25"
+                                    id="opt-width"
+                                    value="210"
+                                    min="25"
+                                    max="1200"
+                                    step="1"
                                 />
                             </label>
                             <label class="control-label dim-input">
-                                Height (in)
+                                Height (<span class="unit-label">mm</span>)
                                 <input
                                     type="number"
-                                    id="opt-height-in"
-                                    value="6"
-                                    min="1"
-                                    max="48"
-                                    step="0.25"
+                                    id="opt-height"
+                                    value="297"
+                                    min="25"
+                                    max="1200"
+                                    step="1"
                                 />
                             </label>
                         </div>
@@ -684,18 +758,18 @@
                                     type="range"
                                     id="opt-margin"
                                     min="0"
-                                    max="2"
-                                    step="0.125"
-                                    value="0"
+                                    max="50"
+                                    step="1"
+                                    value="10"
                                 />
-                                <span class="slider-value" data-for="opt-margin" data-suffix=" in">
-                                    0 in
+                                <span class="slider-value" data-for="opt-margin" data-suffix=" mm">
+                                    10 mm
                                 </span>
                             </div>
                         </label>
                         <div class="stat-row">
                             <span>Pixel size</span>
-                            <span id="dim-pixel-readout">816 x 1056</span>
+                            <span id="dim-pixel-readout">794 x 1123</span>
                         </div>
                         <label class="control-label">
                             Orientation
@@ -764,7 +838,11 @@
                         <polyline points="21 15 16 10 5 21" />
                     </svg>
                     <h2>Load an image to get started</h2>
-                    <p>Drop an image on the left panel or click to upload</p>
+                    <p>Or start from a pattern: flow fields, ridgelines, lettering and more</p>
+                    <div class="empty-actions">
+                        <button id="btn-empty-upload" class="ld-btn" type="button">Upload a photo</button>
+                        <button id="btn-empty-pattern" class="ld-btn" type="button">Start with a pattern</button>
+                    </div>
                 </div>
                 <!-- Processing progress bar -->
                 <div id="progress-bar" style="display: none">

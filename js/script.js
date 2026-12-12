@@ -15,6 +15,23 @@
     let autoGenDelay = 300; // Adaptive delay for auto-generate
     let contentRect = null; // Area of the canvas covered by the photo, inside the margin
     let paperReady = false;
+    // 'photo' traces an image; 'pattern' draws a generated pattern (no image needed).
+    let mode = 'photo';
+    let cvPromise = null; // OpenCV loads only when a photo first needs it
+    let patternTimer = null;
+    let lastSnapshotAt = 0;
+    const PATTERN_KEY = 'ld-pattern';
+    // Pattern settings: the chosen generator, each generator's own values, and the seed.
+    let pattern = { gen: 'flow', params: {}, seed: 4127 };
+    // Squiggle and spiral settings in Photo mode.
+    let waveParams = {};
+    const PAPER_COLORS = {
+        white: '#ffffff',
+        paper: '#ffffff',
+        cream: '#f3ecdc',
+        kraft: '#c9a878',
+        black: '#1b1b1d'
+    };
 
     // Background removal state
     let bgRemovalLibrary = null; // Lazy-loaded @imgly/background-removal
@@ -32,7 +49,7 @@
             'opt-tolerance': 3.5,
             'opt-smooth-type': 'catmull-rom',
             'opt-tension': -0.5,
-            'opt-stroke-width': 0.7,
+            'opt-stroke-width': 0.2,
             'opt-edge-method': 'threshold',
             'opt-hatch-enable': false,
             'opt-weight-var': 0.4
@@ -45,7 +62,7 @@
             'opt-tolerance': 1,
             'opt-smooth-type': 'none',
             'opt-tension': 0,
-            'opt-stroke-width': 0.5,
+            'opt-stroke-width': 0.15,
             'opt-edge-method': 'canny',
             'opt-hatch-enable': false,
             'opt-weight-var': 0
@@ -58,7 +75,7 @@
             'opt-tolerance': 2,
             'opt-smooth-type': 'catmull-rom',
             'opt-tension': -0.8,
-            'opt-stroke-width': 0.6,
+            'opt-stroke-width': 0.15,
             'opt-edge-method': 'threshold',
             'opt-hatch-enable': true,
             'opt-hatch-type': 'cross',
@@ -75,7 +92,7 @@
             'opt-tolerance': 6,
             'opt-smooth-type': 'geometric',
             'opt-tension': 0.5,
-            'opt-stroke-width': 1,
+            'opt-stroke-width': 0.25,
             'opt-edge-method': 'threshold',
             'opt-hatch-enable': false,
             'opt-weight-var': 0
@@ -88,7 +105,7 @@
             'opt-tolerance': 1.5,
             'opt-smooth-type': 'catmull-rom',
             'opt-tension': -0.6,
-            'opt-stroke-width': 1.5,
+            'opt-stroke-width': 0.4,
             'opt-edge-method': 'threshold',
             'opt-hatch-enable': false,
             'opt-weight-var': 0.8
@@ -133,17 +150,52 @@
     }
 
     // ── Canvas dimensions (inches + DPI) ──
+    // Millimetres per unit shown in the size fields.
+    function unitMm() {
+        return readOption('opt-units') === 'in' ? 25.4 : 1;
+    }
+
     function getCanvasDimensions() {
-        var w = parseFloat($('opt-width-in').value) || 8.5;
-        var h = parseFloat($('opt-height-in').value) || 11;
+        var k = unitMm();
+        var wMm = (parseFloat($('opt-width').value) || 0) * k || 210;
+        var hMm = (parseFloat($('opt-height').value) || 0) * k || 297;
         var dpi = parseInt(readOption('opt-dpi')) || 96;
         return {
-            widthIn: w,
-            heightIn: h,
+            widthMm: wMm,
+            heightMm: hMm,
+            widthIn: wMm / 25.4,
+            heightIn: hMm / 25.4,
             dpi: dpi,
-            widthPx: Math.round(w * dpi),
-            heightPx: Math.round(h * dpi)
+            widthPx: Math.round((wMm / 25.4) * dpi),
+            heightPx: Math.round((hMm / 25.4) * dpi)
         };
+    }
+
+    // Margin in inches, whatever units the field shows.
+    function marginIn() {
+        return ((readOption('opt-margin') || 0) * unitMm()) / 25.4;
+    }
+
+    // Pen width is set in millimetres; drawings use canvas pixels.
+    function penWidthPx(dpi) {
+        return ((readOption('opt-stroke-width') || 0.3) * dpi) / 25.4;
+    }
+
+    function penCount() {
+        return parseInt(readOption('opt-pens')) || 1;
+    }
+
+    function penColors() {
+        return ['opt-stroke-color', 'opt-pen2-color', 'opt-pen3-color'].map(function (id) {
+            return readOption(id) || '#313639';
+        });
+    }
+
+    function paperColor() {
+        var bg = readOption('opt-background');
+        if (bg === 'custom') return readOption('opt-bg-color');
+        if (bg === 'transparent') return null;
+        return PAPER_COLORS[bg] || '#ffffff';
     }
 
     function updatePixelReadout() {
@@ -232,6 +284,9 @@
                 show($('image-position-section'));
 
                 setupCanvas();
+                // Start fetching the image library now, so tracing is ready sooner.
+                ensureOpenCV().catch(function () {});
+                if (readOption('opt-auto-generate')) scheduleAutoGenerate();
             })
             .catch(function (error) {
                 alert('⚠️ Image Error\n\n' + error.message + '\n\nPlease use a smaller image.');
@@ -251,11 +306,11 @@
     // ── Canvas setup (called on load AND on dimension/margin changes) ──
     function setupCanvas(opts) {
         var img = $('source-img');
-        if (!img.naturalWidth) return;
+        var usePhoto = mode === 'photo' && imageLoaded && img.naturalWidth;
+        if (mode === 'photo' && !usePhoto) return;
 
         var dim = getCanvasDimensions();
         var prevDim = canvasDim;
-        var keptDrawing = false;
 
         // Draw to input canvas with selected fit mode
         var cInput = $('c-input');
@@ -265,10 +320,20 @@
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, dim.widthPx, dim.heightPx);
 
-        var margin = (readOption('opt-margin') || 0) * dim.dpi;
+        var margin = marginIn() * dim.dpi;
         var drawW = dim.widthPx - margin * 2;
         var drawH = dim.heightPx - margin * 2;
 
+        if (usePhoto) {
+            drawPhoto(ctx, img, dim, margin, drawW, drawH);
+        } else {
+            contentRect = { x: margin, y: margin, w: Math.max(0, drawW), h: Math.max(0, drawH) };
+        }
+        finishCanvasSetup(opts, dim, prevDim, cInput);
+    }
+
+    // Draw the photo into the input canvas with the chosen fit, inside the margin.
+    function drawPhoto(ctx, img, dim, margin, drawW, drawH) {
         var fitMode = readOption('opt-image-fit') || 'cover';
         var scale, x, y;
 
@@ -311,7 +376,10 @@
         var cx1 = Math.min(margin + drawW, x + imgW);
         var cy1 = Math.min(margin + drawH, y + imgH);
         contentRect = { x: cx0, y: cy0, w: Math.max(0, cx1 - cx0), h: Math.max(0, cy1 - cy0) };
+    }
 
+    function finishCanvasSetup(opts, dim, prevDim, cInput) {
+        var keptDrawing = false;
         // Setup output canvas
         var cOutput = $('c-output');
         cOutput.style.width = dim.widthPx + 'px';
@@ -369,6 +437,10 @@
             updateLayers();
             updateStats();
             showNotice('Drawing kept. Press Generate to trace again at this DPI.');
+        } else if (mode === 'pattern') {
+            // No photo under a pattern.
+            $('c-input').classList.add('hide-source');
+            $('btn-toggle-source').classList.remove('active');
         } else {
             // Show source image overlay by default (toggle button starts active)
             $('c-input').classList.remove('hide-source');
@@ -379,19 +451,18 @@
     }
 
     // Scale the drawing about the sheet's top-left corner so it covers the same part of
-    // the page at a new DPI. Line widths stay as set, like a fresh Generate.
+    // the page at a new DPI. Pen widths are in canvas pixels, so they scale too and keep
+    // their width on paper.
     function scaleDrawing(f) {
         if (!f || f === 1) return;
         var origin = new paper.Point(0, 0);
         paper.project.activeLayer.children.forEach(function (item) {
-            var widths = item
-                .getItems({ class: paper.Path })
-                .map(function (p) {
-                    return [p, p.strokeWidth];
-                });
+            var widths = item.getItems({ class: paper.Path }).map(function (p) {
+                return [p, p.strokeWidth];
+            });
             item.scale(f, origin);
             widths.forEach(function (pw) {
-                pw[0].strokeWidth = pw[1];
+                pw[0].strokeWidth = pw[1] * f;
             });
         });
     }
@@ -494,23 +565,29 @@
         const bg = readOption('opt-background');
         cOutput.style.backgroundColor = '';
 
-        switch (bg) {
-            case 'paper':
-            case 'white':
-                // Paper texture removed for plotter compatibility
-                cOutput.style.backgroundColor = '#ffffff';
-                break;
-            case 'transparent':
-                cOutput.style.backgroundColor = 'transparent';
-                break;
-            case 'custom':
-                cOutput.style.backgroundColor = readOption('opt-bg-color');
-                break;
-        }
+        cOutput.style.backgroundColor = bg === 'transparent' ? 'transparent' : paperColor();
+        applyInkPreview();
+    }
+
+    // Ink preview: pens drawn slightly see-through so overlapping colours mix the way
+    // ink does on paper (lighter inks add up on black paper).
+    function applyInkPreview() {
+        if (!paper.project) return;
+        var on = readOption('opt-ink-preview');
+        var dark = readOption('opt-background') === 'black';
+        liveGroups().forEach(function (g) {
+            g.opacity = on ? 0.8 : 1;
+            g.blendMode = on ? (dark ? 'screen' : 'multiply') : 'normal';
+        });
+        paper.view.draw();
     }
 
     // ── Generation ──
     function generate() {
+        if (mode === 'pattern') {
+            generatePattern();
+            return;
+        }
         if (!imageLoaded || processing) return;
         processing = true;
         $('btn-generate').disabled = true;
@@ -525,13 +602,14 @@
         var dim = getCanvasDimensions();
         var renderMode = readOption('opt-render-mode') || 'lines';
 
+        var strokePx = penWidthPx(dim.dpi);
         const options = {
             inputCanvas: $('c-input'),
-            margin: readOption('opt-margin'),
+            margin: marginIn(),
             dpi: dim.dpi,
             contentRect: contentRect,
             strokeColor: readOption('opt-stroke-color'),
-            strokeWidth: readOption('opt-stroke-width'),
+            strokeWidth: strokePx,
             onProgress: function (pct) {
                 setProgress(pct, 'Processing... ' + pct + '%');
             }
@@ -543,6 +621,10 @@
             options.minDotSize = readOption('opt-min-dot-size');
             options.maxDotSize = readOption('opt-max-dot-size');
             options.distribution = readOption('opt-dot-distribution');
+            // Stippling sizes its dots for 96 DPI and scales them itself.
+            options.strokeWidth = (strokePx * 96) / dim.dpi;
+        } else if (renderMode === 'squiggle' || renderMode === 'spiral') {
+            // One-line drawings from Plotter studio; no extra options here.
         } else if (renderMode === 'blind-contour') {
             // Blind contour now uses same parameters as lines mode
             options.levels = readOption('opt-levels');
@@ -552,7 +634,6 @@
             options.edgeMethod = readOption('opt-edge-method');
             options.simplifyMethod = readOption('opt-simplify-method');
             options.tolerance = readOption('opt-tolerance');
-            options.strokeWidth = readOption('opt-stroke-width');
         } else {
             options.levels = readOption('opt-levels');
             options.threshLow = readOption('opt-thresh-low');
@@ -563,7 +644,6 @@
             options.tolerance = readOption('opt-tolerance');
             options.smoothType = readOption('opt-smooth-type');
             options.tension = readOption('opt-tension');
-            options.strokeWidth = readOption('opt-stroke-width');
             options.useGPU = readOption('opt-gpu');
             options.hatchEnabled = readOption('opt-hatch-enable');
             options.hatchType = readOption('opt-hatch-type');
@@ -577,10 +657,16 @@
         try {
             if (renderMode === 'stippling') {
                 renderPromise = LineRender.renderStippling(options);
-            } else if (renderMode === 'blind-contour') {
-                renderPromise = LineRender.renderBlindContour(options);
+            } else if (renderMode === 'squiggle' || renderMode === 'spiral') {
+                renderPromise = renderWave(renderMode);
             } else {
-                renderPromise = LineRender.render(options);
+                // Contour tracing needs OpenCV, which is only fetched once a photo is used.
+                setProgress(3, 'Loading image tools...');
+                renderPromise = ensureOpenCV().then(function () {
+                    return renderMode === 'blind-contour'
+                        ? LineRender.renderBlindContour(options)
+                        : LineRender.render(options);
+                });
             }
         } catch (e) {
             renderPromise = Promise.reject(e);
@@ -590,14 +676,19 @@
             .then(function (result) {
                 lastRenderResult = result;
                 var weightVar = readOption('opt-weight-var');
-                if (weightVar > 0 && renderMode !== 'stippling') {
-                    applyWeightVariation(
-                        result,
-                        $('c-input'),
-                        readOption('opt-stroke-width'),
-                        weightVar
-                    );
+                if (weightVar > 0 && (renderMode === 'lines' || renderMode === 'blind-contour')) {
+                    applyWeightVariation(result, $('c-input'), strokePx, weightVar);
                 }
+                // Remember each line's own layer, so pens can be split and joined again later.
+                liveGroups().forEach(function (g, gi) {
+                    g.children.forEach(function (p) {
+                        if (p.data.layer == null) {
+                            p.data.layer = gi;
+                            p.data.layerName = g.name;
+                        }
+                    });
+                });
+                applyPenSplit();
                 updateStats(result);
                 updateLayers(result);
                 // Hide the photo overlay so the drawing itself is visible.
@@ -634,6 +725,578 @@
         noticeTimer = setTimeout(function () {
             if (!processing) hide(bar);
         }, 5000);
+    }
+
+    // ── OpenCV, loaded on first use ──
+    function ensureOpenCV() {
+        if (typeof cv !== 'undefined' && cv.Mat) return Promise.resolve();
+        if (cvPromise) return cvPromise;
+        cvPromise = new Promise(function (resolve, reject) {
+            var started = Date.now();
+            function wait() {
+                if (typeof cv !== 'undefined' && cv.Mat) return resolve();
+                if (Date.now() - started > 90000) {
+                    cvPromise = null;
+                    return reject(new Error('The image library took too long to load'));
+                }
+                setTimeout(wait, 150);
+            }
+            var s = document.createElement('script');
+            s.src = './js/opencv.js';
+            s.async = true;
+            s.onload = wait;
+            s.onerror = function () {
+                cvPromise = null;
+                s.remove();
+                reject(new Error('The image library could not be loaded'));
+            };
+            document.head.appendChild(s);
+        });
+        return cvPromise;
+    }
+
+    // ── Squiggle and spiral (one-line drawings from a photo) ──
+
+    // Darkness 0..1 of the photo at a point in mm, with the photo's tones stretched so
+    // its darkest 1% reads as black and its lightest 1% as white.
+    function makeDarkFn(canvas, dpi, rect) {
+        var w = canvas.width;
+        var h = canvas.height;
+        var data = canvas
+            .getContext('2d', { willReadFrequently: true })
+            .getImageData(0, 0, w, h).data;
+        var L = new Float32Array(w * h);
+        for (var i = 0; i < w * h; i++) {
+            L[i] = (0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2]) / 255;
+        }
+        var H = new Uint32Array(256);
+        var count = 0;
+        var x0 = Math.floor(rect.x);
+        var y0 = Math.floor(rect.y);
+        var x1 = Math.min(w, Math.ceil(rect.x + rect.w));
+        var y1 = Math.min(h, Math.ceil(rect.y + rect.h));
+        for (var y = y0; y < y1; y += 2) {
+            for (var x = x0; x < x1; x += 2) {
+                H[Math.min(255, (L[x + y * w] * 255) | 0)]++;
+                count++;
+            }
+        }
+        var cut = count * 0.01;
+        var lo = 0;
+        var hi = 255;
+        var acc = 0;
+        for (; lo < 255 && acc + H[lo] <= cut; lo++) acc += H[lo];
+        acc = 0;
+        for (; hi > 0 && acc + H[hi] <= cut; hi--) acc += H[hi];
+        var loV = hi - lo < 10 ? 0 : lo / 255;
+        var span = hi - lo < 10 ? 1 : Math.max(0.04, (hi + 1) / 255 - loV);
+        var k = dpi / 25.4;
+        return function (xm, ym) {
+            var u = Math.floor(xm * k);
+            var v = Math.floor(ym * k);
+            if (u < x0 || v < y0 || u >= x1 || v >= y1) return 0;
+            var l = (L[u + v * w] - loV) / span;
+            return 1 - Math.min(1, Math.max(0, l));
+        };
+    }
+
+    function renderWave(kind) {
+        return new Promise(function (resolve, reject) {
+            try {
+                var t0 = performance.now();
+                var dim = canvasDim;
+                var k = dim.dpi / 25.4;
+                var box = {
+                    x: contentRect.x / k,
+                    y: contentRect.y / k,
+                    w: contentRect.w / k,
+                    h: contentRect.h / k
+                };
+                if (box.w < 1 || box.h < 1) throw new Error('The photo is outside the margin');
+                var dark = makeDarkFn($('c-input'), dim.dpi, contentRect);
+                var res = Patterns.generate(kind, waveParams[kind], 1, box, dark);
+                var name = Patterns.GENERATORS[kind].name;
+                resolve(drawPolylines(res.lines, box, 1, name, t0));
+            } catch (e) {
+                reject(e);
+            }
+        });
+    }
+
+    /**
+     * Put polylines (in mm) on the canvas, one group per pen, each pen's lines in
+     * plotting order. Returns a result like LineRender's.
+     */
+    function drawPolylines(lines, box, seed, name, t0) {
+        var dim = canvasDim;
+        var k = dim.dpi / 25.4;
+        var pens = penCount();
+        var colors = penColors();
+        var sw = penWidthPx(dim.dpi);
+        var split = Patterns.splitPens(lines, pens, readOption('opt-pen-split'), box, seed);
+        paper.project.activeLayer.removeChildren();
+        var paths = 0;
+        var points = 0;
+        var groups = [];
+        split.forEach(function (penLines, i) {
+            if (!penLines.length) return;
+            var g = new paper.Group();
+            g.name = pens > 1 ? 'Pen ' + (i + 1) : name;
+            Patterns.order(penLines).forEach(function (l) {
+                var path = new paper.Path({
+                    segments: l.map(function (q) {
+                        return [q[0] * k, q[1] * k];
+                    }),
+                    insert: false
+                });
+                path.data.layer = l.pen || 0;
+                path.data.layerName = name;
+                g.addChild(path);
+                paths++;
+                points += l.length;
+            });
+            g.strokeColor = colors[i];
+            g.strokeWidth = sw;
+            g.strokeScaling = true;
+            g.strokeCap = 'round';
+            g.strokeJoin = 'round';
+            g.fillColor = null;
+            groups.push(g);
+        });
+        applyInkPreview();
+        paper.view.draw();
+        return {
+            groups: groups,
+            totalPaths: paths,
+            totalPoints: points,
+            renderTimeMs: Math.round(performance.now() - (t0 || performance.now()))
+        };
+    }
+
+    // ── Pens ──
+
+    // Share the current drawing's lines between pens (or put them back in their own
+    // layers with one pen). Works on any drawing, so a photo needn't be traced again.
+    function applyPenSplit() {
+        var groups = liveGroups();
+        if (!groups.length || !canvasDim) return;
+        var pens = penCount();
+        var colors = penColors();
+        var k = canvasDim.dpi / 25.4;
+        var box = contentRect
+            ? {
+                  x: contentRect.x / k,
+                  y: contentRect.y / k,
+                  w: contentRect.w / k,
+                  h: contentRect.h / k
+              }
+            : { x: 0, y: 0, w: canvasDim.widthMm, h: canvasDim.heightMm };
+        var pick = Patterns.penPicker(
+            pens,
+            readOption('opt-pen-split'),
+            box,
+            mode === 'pattern' ? pattern.seed : 1
+        );
+        var hidden = {};
+        var items = [];
+        groups.forEach(function (g) {
+            if (!g.visible) hidden[g.name] = true;
+            g.children.slice().forEach(function (p) {
+                items.push(p);
+            });
+        });
+        var buckets = [];
+        var byName = {};
+        items.forEach(function (p, i) {
+            var key;
+            var label;
+            if (pens > 1) {
+                var c = p.bounds.center;
+                key = pick(i, c.x / k, c.y / k, p.data.layer || 0);
+                label = 'Pen ' + (key + 1);
+            } else {
+                label = p.data.layerName || 'Lines';
+                key = label;
+            }
+            if (!(key in byName)) {
+                byName[key] = buckets.length;
+                buckets.push({ key: key, name: label, items: [] });
+            }
+            buckets[byName[key]].items.push(p);
+        });
+        if (pens > 1) {
+            buckets.sort(function (a, b) {
+                return a.key - b.key;
+            });
+        }
+        groups.forEach(function (g) {
+            g.remove();
+        });
+        buckets.forEach(function (b) {
+            var g = new paper.Group();
+            g.name = b.name;
+            g.addChildren(b.items);
+            g.strokeColor = pens > 1 ? colors[b.key] : colors[0];
+            g.strokeScaling = true;
+            if (hidden[b.name]) g.visible = false;
+        });
+        applyInkPreview();
+        paper.view.draw();
+    }
+
+    // New pen colours on the drawing as it is.
+    function recolorPens() {
+        var colors = penColors();
+        var pens = penCount();
+        liveGroups().forEach(function (g) {
+            var m = /^Pen (\d)$/.exec(g.name || '');
+            g.strokeColor = pens > 1 && m ? colors[+m[1] - 1] || colors[0] : colors[0];
+        });
+        updateLayers();
+        paper.view.draw();
+    }
+
+    function penSettingsChanged() {
+        var pens = penCount();
+        show($('opt-pen2-color'));
+        show($('opt-pen3-color'));
+        if (pens < 2) hide($('opt-pen2-color'));
+        if (pens < 3) hide($('opt-pen3-color'));
+        if (pens > 1) show($('pen-split-row'));
+        else hide($('pen-split-row'));
+        if (mode === 'pattern') {
+            schedulePattern();
+        } else if (liveGroups().length) {
+            applyPenSplit();
+            updateLayers();
+            updateStats();
+        }
+    }
+
+    function setupPens() {
+        $('opt-pens').addEventListener('change', penSettingsChanged);
+        $('opt-pen-split').addEventListener('change', penSettingsChanged);
+        ['opt-stroke-color', 'opt-pen2-color', 'opt-pen3-color'].forEach(function (id) {
+            $(id).addEventListener('input', function () {
+                if (mode === 'pattern') schedulePattern();
+                else recolorPens();
+            });
+        });
+        $('opt-ink-preview').addEventListener('change', applyInkPreview);
+        // Pen width applies straight away, without tracing the photo again.
+        $('opt-stroke-width').addEventListener('input', function () {
+            if (!canvasDim || mode === 'pattern') return;
+            var px = penWidthPx(canvasDim.dpi);
+            var weightVar = readOption('opt-weight-var');
+            liveGroups().forEach(function (g) {
+                if (!weightVar) g.strokeWidth = px;
+            });
+            paper.view.draw();
+        });
+        penSettingsChanged();
+    }
+
+    // ── Patterns ──
+
+    function loadPatternState() {
+        try {
+            var saved = JSON.parse(localStorage.getItem(PATTERN_KEY) || 'null');
+            if (saved && Patterns.GENERATORS[saved.gen] && !Patterns.GENERATORS[saved.gen].img) {
+                pattern.gen = saved.gen;
+                pattern.seed = Math.abs(parseInt(saved.seed)) || 0;
+                pattern.params = saved.params || {};
+            }
+        } catch (e) {
+            /* ignore a damaged saved state */
+        }
+        Object.keys(Patterns.GENERATORS).forEach(function (g) {
+            var d = Patterns.defaults(g);
+            if (Patterns.GENERATORS[g].img) waveParams[g] = d;
+            else pattern.params[g] = Object.assign(d, pattern.params[g] || {});
+        });
+    }
+
+    function savePatternState() {
+        try {
+            localStorage.setItem(PATTERN_KEY, JSON.stringify(pattern));
+        } catch (e) {
+            /* storage full or blocked */
+        }
+    }
+
+    function decimals(step) {
+        return (String(step).split('.')[1] || '').length;
+    }
+
+    // Sliders (and a text box for lettering) for one generator's settings.
+    function buildParamControls(container, gen, values) {
+        var html = Patterns.GENERATORS[gen].p
+            .map(function (q) {
+                var key = q[0];
+                var id = container.id + '-' + key;
+                if (q[2] === 'text') {
+                    return (
+                        '<label class="control-label">' +
+                        q[1] +
+                        '<textarea id="' +
+                        id +
+                        '" data-k="' +
+                        key +
+                        '" rows="3" spellcheck="false"></textarea></label>'
+                    );
+                }
+                if (q[2] === 0 && q[3] === 1 && q[4] === 1) {
+                    return (
+                        '<div class="toggle-row"><label for="' +
+                        id +
+                        '">' +
+                        q[1] +
+                        '</label><label class="switch"><input type="checkbox" id="' +
+                        id +
+                        '" data-k="' +
+                        key +
+                        '"' +
+                        (values[key] ? ' checked' : '') +
+                        ' /><span class="slider"></span></label></div>'
+                    );
+                }
+                var v = (+values[key]).toFixed(decimals(q[4]));
+                return (
+                    '<label class="control-label">' +
+                    q[1] +
+                    '<div class="slider-row"><input type="range" id="' +
+                    id +
+                    '" data-k="' +
+                    key +
+                    '" min="' +
+                    q[2] +
+                    '" max="' +
+                    q[3] +
+                    '" step="' +
+                    q[4] +
+                    '" value="' +
+                    values[key] +
+                    '" /><span class="slider-value">' +
+                    v +
+                    '</span></div></label>'
+                );
+            })
+            .join('');
+        container.innerHTML = html;
+        Patterns.GENERATORS[gen].p.forEach(function (q) {
+            if (q[2] === 'text') $(container.id + '-' + q[0]).value = values[q[0]];
+        });
+    }
+
+    // Read a change from one of those controls into values; true if it was one.
+    function readParamChange(e, values) {
+        var el = e.target;
+        var key = el.dataset && el.dataset.k;
+        if (!key) return false;
+        if (el.type === 'checkbox') values[key] = el.checked ? 1 : 0;
+        else if (el.tagName === 'TEXTAREA') values[key] = el.value;
+        else {
+            values[key] = parseFloat(el.value);
+            var span = el.parentNode.querySelector('.slider-value');
+            if (span) span.textContent = (+el.value).toFixed(decimals(el.step));
+        }
+        return true;
+    }
+
+    function syncPatternUI() {
+        var gens = $('pattern-gens');
+        gens.innerHTML = Object.keys(Patterns.GENERATORS)
+            .filter(function (g) {
+                return !Patterns.GENERATORS[g].img;
+            })
+            .map(function (g) {
+                var on = g === pattern.gen;
+                return (
+                    '<button type="button" class="pattern-gen-btn' +
+                    (on ? ' active' : '') +
+                    '" data-gen="' +
+                    g +
+                    '" aria-pressed="' +
+                    on +
+                    '">' +
+                    Patterns.GENERATORS[g].name +
+                    '</button>'
+                );
+            })
+            .join('');
+        $('opt-pattern-preset').innerHTML =
+            '<option value="">Choose a preset…</option>' +
+            Patterns.PRESETS.filter(function (p) {
+                return p[1] === pattern.gen;
+            })
+                .map(function (p) {
+                    return (
+                        '<option value="' + escapeXml(p[0]) + '">' + escapeXml(p[0]) + '</option>'
+                    );
+                })
+                .join('');
+        $('opt-seed').value = pattern.seed;
+        buildParamControls($('pattern-params'), pattern.gen, pattern.params[pattern.gen]);
+    }
+
+    function schedulePattern() {
+        if (mode !== 'pattern') return;
+        clearTimeout(patternTimer);
+        patternTimer = setTimeout(generatePattern, 80);
+    }
+
+    function generatePattern() {
+        if (mode !== 'pattern' || !paperReady || !canvasDim) return;
+        clearTimeout(patternTimer);
+        var t0 = performance.now();
+        var dim = canvasDim;
+        var m = marginIn() * 25.4;
+        var box = { x: m, y: m, w: dim.widthMm - 2 * m, h: dim.heightMm - 2 * m };
+        var note = $('pattern-note');
+        if (box.w < 5 || box.h < 5) {
+            showNotice('The margin leaves no room to draw. Make it smaller.');
+            return;
+        }
+        // One undo step per burst of changes, not one per slider tick.
+        if (liveGroups().length && Editor.initialized && t0 - lastSnapshotAt > 800) {
+            Editor.saveSnapshot();
+        }
+        lastSnapshotAt = t0;
+        var res;
+        try {
+            res = Patterns.generate(pattern.gen, pattern.params[pattern.gen], pattern.seed, box);
+        } catch (e) {
+            console.error('Pattern error:', e);
+            showNotice('That pattern could not be drawn: ' + (e.message || e));
+            return;
+        }
+        var result = drawPolylines(
+            res.lines,
+            box,
+            pattern.seed,
+            Patterns.GENERATORS[pattern.gen].name,
+            t0
+        );
+        lastRenderResult = result;
+        note.textContent = res.note;
+        if (res.note) show(note);
+        else hide(note);
+        updateStats(result);
+        updateLayers();
+        savePatternState();
+    }
+
+    function setupPatterns() {
+        loadPatternState();
+        syncPatternUI();
+        $('pattern-gens').addEventListener('click', function (e) {
+            var btn = e.target.closest('button[data-gen]');
+            if (!btn) return;
+            pattern.gen = btn.dataset.gen;
+            syncPatternUI();
+            generatePattern();
+        });
+        $('pattern-params').addEventListener('input', function (e) {
+            if (readParamChange(e, pattern.params[pattern.gen])) schedulePattern();
+        });
+        $('pattern-params').addEventListener('change', function (e) {
+            if (e.target.type === 'checkbox' && readParamChange(e, pattern.params[pattern.gen]))
+                schedulePattern();
+        });
+        $('opt-pattern-preset').addEventListener('change', function (e) {
+            var name = e.target.value;
+            var p = Patterns.PRESETS.find(function (q) {
+                return q[0] === name;
+            });
+            if (!p) return;
+            pattern.gen = p[1];
+            pattern.params[p[1]] = Object.assign(Patterns.defaults(p[1]), p[2]);
+            syncPatternUI();
+            $('opt-pattern-preset').value = name;
+            generatePattern();
+        });
+        $('opt-seed').addEventListener('change', function (e) {
+            pattern.seed = Math.abs(parseInt(e.target.value)) || 0;
+            e.target.value = pattern.seed;
+            generatePattern();
+        });
+        $('btn-reseed').addEventListener('click', function () {
+            pattern.seed = Math.floor(Math.random() * 99999);
+            $('opt-seed').value = pattern.seed;
+            generatePattern();
+        });
+
+        // Squiggle and spiral settings in Photo mode.
+        var wave = $('wave-options');
+        wave.addEventListener('input', function (e) {
+            var kind = readOption('opt-render-mode');
+            if (waveParams[kind] && readParamChange(e, waveParams[kind])) scheduleAutoGenerate();
+        });
+        wave.addEventListener('change', function (e) {
+            var kind = readOption('opt-render-mode');
+            if (
+                e.target.type === 'checkbox' &&
+                waveParams[kind] &&
+                readParamChange(e, waveParams[kind])
+            )
+                scheduleAutoGenerate();
+        });
+    }
+
+    // ── Photo / Pattern mode ──
+    function setMode(next, opts) {
+        mode = next === 'pattern' ? 'pattern' : 'photo';
+        try {
+            localStorage.setItem('ld-mode', mode);
+        } catch (e) {
+            /* ignore */
+        }
+        document.querySelectorAll('.mode-btn').forEach(function (b) {
+            var on = b.dataset.mode === mode;
+            b.classList.toggle('active', on);
+            b.setAttribute('aria-pressed', on);
+        });
+        document.querySelectorAll('[data-mode-only]').forEach(function (el) {
+            if (el.dataset.modeOnly === mode) show(el);
+            else hide(el);
+        });
+        updateRenderModeUI();
+        hide($('pattern-note'));
+
+        if (mode === 'pattern') {
+            hide($('empty-state'));
+            show($('canvas-wrapper'));
+            setupCanvas();
+            generatePattern();
+        } else if (imageLoaded) {
+            show($('canvas-wrapper'));
+            setupCanvas();
+            if (!(opts && opts.quiet)) generate();
+        } else {
+            if (paperReady) {
+                paper.project.activeLayer.removeChildren();
+                if (Editor.initialized) Editor.clearHistory();
+                updateLayers();
+                updateStats();
+            }
+            hide($('canvas-wrapper'));
+            show($('empty-state'));
+            $('btn-generate').disabled = true;
+        }
+    }
+
+    function setupModeSwitch() {
+        document.querySelectorAll('.mode-btn').forEach(function (b) {
+            b.addEventListener('click', function () {
+                if (b.dataset.mode !== mode) setMode(b.dataset.mode);
+            });
+        });
+        $('btn-empty-upload').addEventListener('click', function () {
+            $('file-input').click();
+        });
+        $('btn-empty-pattern').addEventListener('click', function () {
+            setMode('pattern');
+        });
     }
 
     // The groups currently on the canvas (reflects erasing, moving and undo).
@@ -679,7 +1342,10 @@
             item.className = 'layer-item';
             const swatch = document.createElement('span');
             swatch.className = 'layer-color';
-            swatch.style.background = readOption('opt-stroke-color') || '#313639';
+            swatch.style.background =
+                group.strokeColor && group.strokeColor.toCSS
+                    ? group.strokeColor.toCSS(true)
+                    : readOption('opt-stroke-color') || '#313639';
             const label = document.createElement('span');
             label.className = 'layer-name';
             label.textContent = group.name || 'Layer ' + (i + 1);
@@ -764,12 +1430,13 @@
     }
 
     function sizeLabel(dim) {
-        return (
-            dim.widthIn.toString().replace('.', '_') +
-            'x' +
-            dim.heightIn.toString().replace('.', '_') +
-            'in'
-        );
+        if (readOption('opt-units') === 'in') {
+            var r = function (v) {
+                return String(Math.round(v * 100) / 100).replace('.', '_');
+            };
+            return r(dim.widthIn) + 'x' + r(dim.heightIn) + 'in';
+        }
+        return Math.round(dim.widthMm) + 'x' + Math.round(dim.heightMm) + 'mm';
     }
 
     function download(blob, filename) {
@@ -801,7 +1468,7 @@
     }
 
     /**
-     * Build a plotter-ready SVG: physical size in inches, a viewBox in canvas
+     * Build a plotter-ready SVG: physical size in millimetres, a viewBox in canvas
      * pixels, only visible groups, and each group as an Inkscape layer so the
      * AxiDraw extension, vpype and Saxi can plot or swap pens per layer.
      * layers: [{ name, groups[], color? }]
@@ -813,10 +1480,10 @@
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" ' +
                 'width="' +
-                dim.widthIn +
-                'in" height="' +
-                dim.heightIn +
-                'in" ' +
+                +dim.widthMm.toFixed(3) +
+                'mm" height="' +
+                +dim.heightMm.toFixed(3) +
+                'mm" ' +
                 'viewBox="0 0 ' +
                 dim.widthPx +
                 ' ' +
@@ -858,10 +1525,7 @@
     }
 
     function backgroundForExport() {
-        var bg = readOption('opt-background');
-        if (bg === 'transparent') return null;
-        if (bg === 'custom') return readOption('opt-bg-color');
-        return '#ffffff';
+        return paperColor();
     }
 
     function exportPNG() {
@@ -875,7 +1539,7 @@
             }),
             { background: backgroundForExport() }
         ).replace(
-            /width="[^"]+in" height="[^"]+in"/,
+            /width="[^"]+mm" height="[^"]+mm"/,
             'width="' + dim.widthPx + '" height="' + dim.heightPx + '"'
         );
         var img = new Image();
@@ -964,7 +1628,13 @@
 
         var g = [];
         g.push('; Line Drawing Studio G-code');
-        g.push('; Page: ' + dim.widthIn + 'in x ' + dim.heightIn + 'in, origin bottom-left');
+        g.push(
+            '; Page: ' +
+                +dim.widthMm.toFixed(1) +
+                ' x ' +
+                +dim.heightMm.toFixed(1) +
+                ' mm, origin bottom-left'
+        );
         g.push('; Pen up = M3 S0, pen down = M3 S1000 (servo pen lift). Adjust for your machine.');
         g.push('G21 ; millimetres');
         g.push('G90 ; absolute positioning');
@@ -1148,10 +1818,22 @@
 
     // ── Background option ──
     function setupBackgroundOption() {
+        var wasBlack = readOption('opt-background') === 'black';
         $('opt-background').addEventListener('change', function () {
             const bgRow = $('bg-color-row');
             if (this.value === 'custom') show(bgRow);
             else hide(bgRow);
+            // Swap a dark first pen for a light one on black paper, and back again.
+            var isBlack = this.value === 'black';
+            var pen = $('opt-stroke-color');
+            if (isBlack && !wasBlack && /^#(313639|141414|000000)$/i.test(pen.value)) {
+                pen.value = '#f4f4f4';
+                recolorPens();
+            } else if (!isBlack && wasBlack && pen.value.toLowerCase() === '#f4f4f4') {
+                pen.value = '#313639';
+                recolorPens();
+            }
+            wasBlack = isBlack;
             applyBackground();
         });
         $('opt-bg-color').addEventListener('input', function () {
@@ -1345,11 +2027,11 @@
         // Scale with resolution: smaller for high-res, larger for low-res
         var strokeWidth;
         if (isHighRes) {
-            strokeWidth = 0.5;
+            strokeWidth = 0.15;
         } else if (resolution > 1200) {
-            strokeWidth = 0.7;
+            strokeWidth = 0.2;
         } else {
-            strokeWidth = 1.0;
+            strokeWidth = 0.25;
         }
 
         // ── HATCHING ──
@@ -1496,6 +2178,7 @@
 
         var customPresets = loadCustomPresets();
         customPresets[name] = getCurrentSettings();
+        customPresets[name]._penMm = true;
         saveCustomPresets(customPresets);
 
         updatePresetButtons();
@@ -1573,6 +2256,10 @@
             var el = $(id);
             if (!el) return;
             var val = preset[id];
+            // Presets saved before pen width moved to mm hold screen pixels at 96 DPI.
+            if (id === 'opt-stroke-width' && !PRESETS[name] && !preset._penMm) {
+                val = Math.max(0.05, Math.round(((val * 25.4) / 96) * 20) / 20);
+            }
             if (el.type === 'checkbox') {
                 el.checked = val;
                 el.dispatchEvent(new Event('change'));
@@ -1593,6 +2280,11 @@
 
     // ── Auto-generate ──
     function scheduleAutoGenerate() {
+        // Patterns are quick to draw, so they always follow the controls.
+        if (mode === 'pattern') {
+            schedulePattern();
+            return;
+        }
         if (!readOption('opt-auto-generate') || !imageLoaded || processing) return;
         clearTimeout(autoGenTimer);
 
@@ -1606,13 +2298,30 @@
         autoGenDelay = Math.min(600, autoGenDelay + 150);
     }
 
+    var NO_RETRACE = [
+        'opt-pens',
+        'opt-pen-split',
+        'opt-pen2-color',
+        'opt-pen3-color',
+        'opt-stroke-color',
+        'opt-ink-preview',
+        'opt-background',
+        'opt-bg-color',
+        'opt-units',
+        'opt-stroke-width'
+    ];
+
     function setupAutoGenerate() {
         document
             .querySelectorAll('#sidebar-left input, #sidebar-left select')
             .forEach(function (el) {
                 if (el.id === 'opt-auto-generate' || el.id === 'file-input') return;
+                if (el.closest('#pattern-params, #wave-options')) return;
                 var evt = el.type === 'range' ? 'input' : 'change';
                 el.addEventListener(evt, function () {
+                    // These change the look of the drawing without tracing the photo again.
+                    if (mode === 'photo' && NO_RETRACE.indexOf(el.id) >= 0) return;
+                    if (mode === 'pattern' && el.id === 'opt-ink-preview') return;
                     scheduleAutoGenerate();
                 });
             });
@@ -1648,51 +2357,36 @@
     }
 
     // ── Render mode toggle (lines vs blind-contour vs stippling) ──
-    function setupRenderModeToggle() {
-        var modeSelect = $('opt-render-mode');
-        var stipplingOpts = $('stippling-options');
-
-        function updateModeUI() {
-            var mode = modeSelect.value;
-
-            // Hide all mode-specific options first
-            hide(stipplingOpts);
-
-            var lineOnlyPanels = document.querySelectorAll(
-                '#edge-detection-label, #panel-simplification, #panel-smoothing, #panel-hatching'
-            );
-
-            if (mode === 'stippling') {
-                show(stipplingOpts);
-                // Hide line-specific options
-                lineOnlyPanels.forEach(function (el) {
-                    if (el) hide(el);
-                });
-            } else if (mode === 'blind-contour') {
-                // Blind contour now uses same processing controls as lines mode
-                // Show edge detection and simplification, hide smoothing and hatching
-                var el = document.querySelector('#edge-detection-label');
-                if (el) show(el);
-                el = document.querySelector('#panel-simplification');
-                if (el) show(el);
-                el = document.querySelector('#panel-smoothing');
-                if (el) hide(el);
-                el = document.querySelector('#panel-hatching');
-                if (el) hide(el);
-            } else {
-                // Lines mode - show all line-specific options
-                lineOnlyPanels.forEach(function (el) {
-                    if (el) show(el);
-                });
-            }
+    // Show only the controls that the chosen render mode uses.
+    function updateRenderModeUI() {
+        if (mode !== 'photo') return;
+        var renderMode = readOption('opt-render-mode');
+        var traced = renderMode === 'lines' || renderMode === 'blind-contour';
+        var wave = renderMode === 'squiggle' || renderMode === 'spiral';
+        if (renderMode === 'stippling') show($('stippling-options'));
+        else hide($('stippling-options'));
+        if (traced) show($('contour-options'));
+        else hide($('contour-options'));
+        if (traced) show($('section-lines'));
+        else hide($('section-lines'));
+        if (renderMode === 'lines') show($('section-hatching'));
+        else hide($('section-hatching'));
+        var waveBox = $('wave-options');
+        if (wave) {
+            buildParamControls(waveBox, renderMode, waveParams[renderMode]);
+            show(waveBox);
+        } else {
+            hide(waveBox);
+            waveBox.innerHTML = '';
         }
+    }
 
-        modeSelect.addEventListener('change', function () {
-            updateModeUI();
+    function setupRenderModeToggle() {
+        $('opt-render-mode').addEventListener('change', function () {
+            updateRenderModeUI();
             scheduleAutoGenerate();
         });
-
-        updateModeUI(); // Initialize on load
+        updateRenderModeUI();
     }
 
     // ── Hatching toggle ──
@@ -1839,78 +2533,139 @@
 
     // ── Dimension controls ──
     function setupDimensionControls() {
-        var widthIn = $('opt-width-in');
-        var heightIn = $('opt-height-in');
+        var widthEl = $('opt-width');
+        var heightEl = $('opt-height');
         var preset = $('opt-paper-preset');
         var dpi = $('opt-dpi');
+        var units = $('opt-units');
+        var margin = $('opt-margin');
         var btnPortrait = $('btn-portrait');
         var btnLandscape = $('btn-landscape');
+        var currentUnit = units.value;
+
+        function round(v, unit) {
+            return unit === 'in' ? Math.round(v * 100) / 100 : Math.round(v * 10) / 10;
+        }
+
+        function setMarginRange(unit) {
+            margin.min = 0;
+            margin.max = unit === 'in' ? 2 : 50;
+            margin.step = unit === 'in' ? 0.125 : 1;
+            var span = document.querySelector('.slider-value[data-for="opt-margin"]');
+            if (span) {
+                span.setAttribute('data-suffix', ' ' + unit);
+                span.textContent = margin.value + ' ' + unit;
+            }
+            document.querySelectorAll('.unit-label').forEach(function (el) {
+                el.textContent = unit;
+            });
+            widthEl.step = heightEl.step = unit === 'in' ? 0.25 : 1;
+            widthEl.min = heightEl.min = unit === 'in' ? 1 : 25;
+            widthEl.max = heightEl.max = unit === 'in' ? 48 : 1200;
+        }
 
         function reloadIfNeeded() {
             updatePixelReadout();
-            if (imageLoaded) {
+            if (imageLoaded || mode === 'pattern') {
                 setupCanvas();
+                if (mode === 'pattern') generatePattern();
             }
         }
 
-        // Paper preset fills in width/height
+        // Paper preset (in mm) fills in width/height in the current units
         preset.addEventListener('change', function () {
             if (preset.value === 'custom') return;
             var parts = preset.value.split('x');
-            var pw = parseFloat(parts[0]);
-            var ph = parseFloat(parts[1]);
+            var k = unitMm();
+            var pw = round(parseFloat(parts[0]) / k, units.value);
+            var ph = round(parseFloat(parts[1]) / k, units.value);
             // Respect current orientation
             if (btnLandscape.classList.contains('active') && ph > pw) {
-                widthIn.value = ph;
-                heightIn.value = pw;
+                widthEl.value = ph;
+                heightEl.value = pw;
             } else {
-                widthIn.value = pw;
-                heightIn.value = ph;
+                widthEl.value = pw;
+                heightEl.value = ph;
             }
             reloadIfNeeded();
         });
 
         // Manual width/height edits switch to Custom
-        widthIn.addEventListener('change', function () {
+        widthEl.addEventListener('change', function () {
             preset.value = 'custom';
             reloadIfNeeded();
         });
-        heightIn.addEventListener('change', function () {
+        heightEl.addEventListener('change', function () {
             preset.value = 'custom';
             reloadIfNeeded();
+        });
+
+        // Switching units converts the numbers; the sheet itself stays the same.
+        units.addEventListener('change', function () {
+            var f = currentUnit === 'in' ? 25.4 : 1 / 25.4;
+            if (units.value === currentUnit) return;
+            widthEl.value = round(parseFloat(widthEl.value) * f, units.value);
+            heightEl.value = round(parseFloat(heightEl.value) * f, units.value);
+            var mv = parseFloat(margin.value) * f;
+            currentUnit = units.value;
+            setMarginRange(currentUnit);
+            margin.value = units.value === 'in' ? Math.round(mv * 8) / 8 : Math.round(mv);
+            var span = document.querySelector('.slider-value[data-for="opt-margin"]');
+            if (span) span.textContent = margin.value + ' ' + currentUnit;
+            try {
+                localStorage.setItem('ld-units', currentUnit);
+            } catch (e) {
+                /* ignore */
+            }
+            updatePixelReadout();
         });
 
         dpi.addEventListener('change', function () {
             updatePixelReadout();
-            if (imageLoaded) setupCanvas({ keepDrawing: true });
+            if (mode === 'pattern') reloadIfNeeded();
+            else if (imageLoaded) setupCanvas({ keepDrawing: true });
         });
 
         // Margin change reloads image to re-draw with updated inset
-        $('opt-margin').addEventListener('change', reloadIfNeeded);
+        margin.addEventListener('change', reloadIfNeeded);
 
         // Orientation buttons swap width/height
         btnPortrait.addEventListener('click', function () {
             btnPortrait.classList.add('active');
             btnLandscape.classList.remove('active');
-            var w = parseFloat(widthIn.value);
-            var h = parseFloat(heightIn.value);
+            var w = parseFloat(widthEl.value);
+            var h = parseFloat(heightEl.value);
             if (w > h) {
-                widthIn.value = h;
-                heightIn.value = w;
+                widthEl.value = h;
+                heightEl.value = w;
                 reloadIfNeeded();
             }
         });
         btnLandscape.addEventListener('click', function () {
             btnLandscape.classList.add('active');
             btnPortrait.classList.remove('active');
-            var w = parseFloat(widthIn.value);
-            var h = parseFloat(heightIn.value);
+            var w = parseFloat(widthEl.value);
+            var h = parseFloat(heightEl.value);
             if (h > w) {
-                widthIn.value = h;
-                heightIn.value = w;
+                widthEl.value = h;
+                heightEl.value = w;
                 reloadIfNeeded();
             }
         });
+
+        // Someone who chose inches before keeps inches.
+        var savedUnit = null;
+        try {
+            savedUnit = localStorage.getItem('ld-units');
+        } catch (e) {
+            /* ignore */
+        }
+        if (savedUnit === 'in') {
+            units.value = 'in';
+            units.dispatchEvent(new Event('change'));
+        } else {
+            setMarginRange(currentUnit);
+        }
 
         updatePixelReadout();
 
@@ -1936,6 +2691,7 @@
         setupBackgroundRemoval();
         setupImagePositioning();
         setupBackgroundOption();
+        setupPatterns();
         setupRenderModeToggle();
         setupHatchingOption();
         setupPresets();
@@ -1944,10 +2700,22 @@
         setupThemeSwitcher();
         setupDimensionControls();
         setupMobileSidebar();
+        setupPens();
         setupAutoGenerate();
+        setupModeSwitch();
 
         // Disable generate until image loaded
         $('btn-generate').disabled = true;
+
+        // Old links to Plotter studio arrive with #patterns.
+        var startMode = 'photo';
+        try {
+            startMode = localStorage.getItem('ld-mode') || 'photo';
+        } catch (e) {
+            /* ignore */
+        }
+        if (/^#pattern/.test(location.hash)) startMode = 'pattern';
+        setMode(startMode, { quiet: true });
 
         // Hide loading
         $('loading-overlay').classList.add('hidden');
@@ -1956,24 +2724,6 @@
         }, 500);
     }
 
-    // Wait for OpenCV to load
-    if (typeof cv !== 'undefined' && cv.onRuntimeInitialized !== undefined) {
-        cv['onRuntimeInitialized'] = function () {
-            if (document.readyState === 'loading') {
-                document.addEventListener('DOMContentLoaded', init);
-            } else {
-                init();
-            }
-        };
-    } else {
-        // OpenCV might already be loaded or loading will set it
-        window.addEventListener('load', function checkCV() {
-            if (typeof cv !== 'undefined' && cv.Mat) {
-                init();
-            } else {
-                // Retry
-                setTimeout(checkCV, 200);
-            }
-        });
-    }
+    // OpenCV is no longer needed to start; it loads when a photo is first traced.
+    init();
 })();

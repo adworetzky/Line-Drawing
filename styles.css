@@ -2039,3 +2039,102 @@ input[type='color']::-webkit-color-swatch {
             0 0 10px var(--accent);
     }
 }
+
+/* ── Photo / Pattern switch and pattern controls (merged from Plotter studio) ── */
+.mode-switch {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    margin: 0 0 12px;
+}
+.mode-btn,
+.pattern-gen-btn,
+.ld-btn {
+    padding: 8px 10px;
+    min-height: 36px;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    background: rgba(0, 0, 0, 0.6);
+    color: var(--text-primary);
+    border: 1px solid var(--border);
+    cursor: pointer;
+    transition: all var(--transition);
+}
+.mode-btn {
+    font-size: 12px;
+    letter-spacing: 2px;
+}
+.mode-btn:hover,
+.pattern-gen-btn:hover,
+.ld-btn:hover {
+    background: var(--bg-hover);
+    border-color: var(--accent);
+    color: var(--accent);
+}
+.mode-btn.active,
+.pattern-gen-btn.active {
+    background: var(--accent-dim);
+    border-color: var(--accent);
+    color: var(--accent);
+    box-shadow: 0 0 8px var(--accent-dim);
+}
+.pattern-gens {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    margin-bottom: 12px;
+}
+.pattern-gen-btn {
+    text-transform: none;
+    letter-spacing: 0.5px;
+}
+.seed-row {
+    display: flex;
+    gap: 6px;
+    align-items: stretch;
+}
+.seed-row input {
+    flex: 1;
+    min-width: 0;
+}
+#panel-pattern textarea,
+#wave-options textarea {
+    width: 100%;
+    margin-top: 6px;
+    padding: 6px 8px;
+    background: #000000;
+    color: var(--text-primary);
+    border: 1px solid var(--border);
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 13px;
+    resize: vertical;
+    box-sizing: border-box;
+}
+.pattern-note {
+    margin: 8px 0 0;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--text-secondary);
+}
+.pen-colors {
+    display: flex;
+    gap: 6px;
+    margin-top: 4px;
+}
+.pen-colors input[type='color'] {
+    flex: 1;
+    min-width: 0;
+}
+.empty-actions {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    flex-wrap: wrap;
+    margin-top: 18px;
+    pointer-events: auto;
+}
+.empty-actions .ld-btn {
+    padding: 10px 16px;
+}
