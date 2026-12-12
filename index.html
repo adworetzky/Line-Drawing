@@ -8,7 +8,7 @@
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
         <link
-            href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@300;400;500;700&family=Orbitron:wght@400;700;900&family=Share+Tech+Mono&display=swap"
+            href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap"
             rel="stylesheet"
         />
         <link rel="stylesheet" href="styles.css" />
@@ -30,7 +30,7 @@
         <div id="loading-overlay">
             <div class="loader-content">
                 <div class="spinner"></div>
-                <p id="loading-text">Loading...</p>
+                <p id="loading-text">Loading</p>
             </div>
         </div>
 
@@ -51,7 +51,7 @@
                         <line x1="3" y1="18" x2="21" y2="18" />
                     </svg>
                 </button>
-                <h1 class="app-title chromatic-text">Line Drawing Studio</h1>
+                <h1 class="app-title"><svg class="app-mark" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 16c2.5-6 4.5-6 6 0s3.5 6 6 0 4-6 6-1"/></svg><span>Line Drawing Studio</span></h1>
             </div>
             <div class="toolbar-center">
                 <div class="tool-group">
@@ -185,9 +185,7 @@
                         stroke="currentColor"
                         stroke-width="2"
                     >
-                        <path
-                            d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 11-7.778 7.778 5.5 5.5 0 017.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"
-                        />
+                        <polygon points="7 4 20 12 7 20 7 4" />
                     </svg>
                 </button>
                 <button id="btn-toggle-source" class="tool-btn" title="Toggle source image overlay">
@@ -258,7 +256,7 @@
 
                 <!-- Image source -->
                 <section class="panel" data-mode-only="photo">
-                    <h3 class="panel-title" data-toggle="panel-source">Source Image</h3>
+                    <h3 class="panel-title" data-toggle="panel-source">Source image</h3>
                     <div class="panel-body" id="panel-source">
                         <div class="image-drop-zone" id="drop-zone">
                             <svg
@@ -286,7 +284,7 @@
                         <div id="bg-removal-section" style="display: none; margin-top: 12px;">
                             <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px;">
                                 <input type="checkbox" id="opt-remove-bg" style="cursor: pointer;" />
-                                <span>Remove Background (AI)</span>
+                                <span>Remove background (AI)</span>
                             </label>
                             <div id="bg-removal-status" style="display: none; margin-top: 8px; font-size: 12px; color: var(--text-tertiary);">
                                 <span id="bg-removal-message"></span>
@@ -296,7 +294,7 @@
                         <!-- Image positioning controls (appears after upload) -->
                         <div id="image-position-section" style="display: none; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border);">
                             <label class="control-label">
-                                Fit Mode
+                                Fit mode
                                 <select id="opt-image-fit">
                                     <option value="contain">Contain (fit within)</option>
                                     <option value="cover" selected>Cover (fill canvas)</option>
@@ -336,7 +334,7 @@
                     <h3 class="panel-title" data-toggle="panel-processing">Processing</h3>
                     <div class="panel-body" id="panel-processing">
                         <label class="control-label">
-                            Render Mode
+                            Render mode
                             <select id="opt-render-mode">
                                 <option value="lines">Lines (Contours)</option>
                                 <option value="blind-contour">Blind Contour (Single Line)</option>
@@ -352,21 +350,21 @@
                         <!-- Stippling options (hidden by default) -->
                         <div id="stippling-options" style="display: none">
                             <label class="control-label">
-                                Dot Density
+                                Dot density
                                 <div class="slider-row">
                                     <input type="range" id="opt-dot-density" min="1000" max="20000" value="5000" step="500" />
                                     <span class="slider-value" data-for="opt-dot-density">5000</span>
                                 </div>
                             </label>
                             <label class="control-label">
-                                Min Dot Size
+                                Min dot size
                                 <div class="slider-row">
                                     <input type="range" id="opt-min-dot-size" min="0.1" max="2" value="0.5" step="0.1" />
                                     <span class="slider-value" data-for="opt-min-dot-size" data-suffix="px">0.5px</span>
                                 </div>
                             </label>
                             <label class="control-label">
-                                Max Dot Size
+                                Max dot size
                                 <div class="slider-row">
                                     <input type="range" id="opt-max-dot-size" min="1" max="8" value="3" step="0.5" />
                                     <span class="slider-value" data-for="opt-max-dot-size" data-suffix="px">3px</span>
@@ -383,14 +381,14 @@
 
                         <div id="contour-options">
                         <div class="toggle-row">
-                            <label>GPU Acceleration</label>
+                            <label>GPU acceleration</label>
                             <label class="switch">
                                 <input type="checkbox" id="opt-gpu" checked />
                                 <span class="slider"></span>
                             </label>
                         </div>
                         <label class="control-label" id="edge-detection-label">
-                            Edge Detection
+                            Edge detection
                             <select id="opt-edge-method">
                                 <option value="threshold">Brightness Threshold</option>
                                 <option value="canny">Canny Edge</option>
@@ -398,14 +396,14 @@
                             </select>
                         </label>
                         <label class="control-label">
-                            Contour Levels
+                            Contour levels
                             <div class="slider-row">
                                 <input type="range" id="opt-levels" min="1" max="30" value="6" />
                                 <span class="slider-value" data-for="opt-levels">6</span>
                             </div>
                         </label>
                         <label class="control-label">
-                            Threshold Low
+                            Threshold low
                             <div class="slider-row">
                                 <input
                                     type="range"
@@ -418,7 +416,7 @@
                             </div>
                         </label>
                         <label class="control-label">
-                            Threshold High
+                            Threshold high
                             <div class="slider-row">
                                 <input
                                     type="range"
@@ -431,7 +429,7 @@
                             </div>
                         </label>
                         <label class="control-label">
-                            Min Contour Points
+                            Min contour points
                             <div class="slider-row">
                                 <input
                                     type="range"
@@ -444,10 +442,10 @@
                             </div>
                         </label>
                         <button id="btn-auto-threshold" class="auto-tune-btn">
-                            Auto-Tune Coverage
+                            Auto-tune coverage
                         </button>
-                        <button id="btn-auto-settings" class="auto-tune-btn" style="margin-top: 8px; background: linear-gradient(135deg, var(--accent) 0%, #9333ea 100%);">
-                            ✨ Auto Settings (All)
+                        <button id="btn-auto-settings" class="auto-tune-btn">
+                            Auto settings
                         </button>
                         </div>
                     </div>
@@ -455,10 +453,10 @@
 
                 <!-- Line optimization -->
                 <section class="panel" id="section-lines" data-mode-only="photo">
-                    <h3 class="panel-title" data-toggle="panel-lines">Line Optimization</h3>
+                    <h3 class="panel-title" data-toggle="panel-lines">Line optimization</h3>
                     <div class="panel-body" id="panel-lines">
                         <label class="control-label">
-                            Simplification Algorithm
+                            Simplification algorithm
                             <select id="opt-simplify-method">
                                 <option value="rdp">Ramer-Douglas-Peucker</option>
                                 <option value="visvalingam">Visvalingam-Whyatt</option>
@@ -467,7 +465,7 @@
                             </select>
                         </label>
                         <label class="control-label">
-                            Simplify Tolerance
+                            Simplify tolerance
                             <div class="slider-row">
                                 <input
                                     type="range"
@@ -481,7 +479,7 @@
                             </div>
                         </label>
                         <label class="control-label">
-                            Smoothing Type
+                            Smoothing type
                             <select id="opt-smooth-type">
                                 <option value="catmull-rom">Catmull-Rom</option>
                                 <option value="geometric">Geometric</option>
@@ -490,7 +488,7 @@
                             </select>
                         </label>
                         <label class="control-label">
-                            Smoothing Factor
+                            Smoothing factor
                             <div class="slider-row">
                                 <input
                                     type="range"
@@ -512,7 +510,7 @@
                     <div class="panel-body" id="panel-hatching">
                         <label class="control-label">
                             <input type="checkbox" id="opt-hatch-enable" />
-                            Enable Hatching
+                            Enable hatching
                         </label>
                         <div id="hatch-options" style="display: none">
                             <label class="control-label">
@@ -524,7 +522,7 @@
                                 </select>
                             </label>
                             <label class="control-label">
-                                Line Spacing
+                                Line spacing
                                 <div class="slider-row">
                                     <input
                                         type="range"
@@ -558,7 +556,7 @@
                                 </div>
                             </label>
                             <label class="control-label">
-                                Brightness Cutoff
+                                Brightness cutoff
                                 <div class="slider-row">
                                     <input
                                         type="range"
@@ -581,38 +579,15 @@
                 <section class="panel">
                     <h3 class="panel-title" data-toggle="panel-style">Style</h3>
                     <div class="panel-body" id="panel-style">
-                        <label class="control-label">
-                            UI Theme
-                            <div class="theme-selector">
-                                <button
-                                    class="theme-btn theme-tron active"
-                                    data-theme="tron"
-                                    title="TRON (Cyan/Green)"
-                                ></button>
-                                <button
-                                    class="theme-btn theme-blade"
-                                    data-theme="blade"
-                                    title="Blade Runner (Orange)"
-                                ></button>
-                                <button
-                                    class="theme-btn theme-matrix"
-                                    data-theme="matrix"
-                                    title="Matrix (Green)"
-                                ></button>
-                                <button
-                                    class="theme-btn theme-cyberpunk"
-                                    data-theme="cyberpunk"
-                                    title="Cyberpunk (Pink)"
-                                ></button>
-                                <button
-                                    class="theme-btn theme-ice"
-                                    data-theme="ice"
-                                    title="Ice (Blue/Cyan)"
-                                ></button>
+                        <div class="control-label">
+                            Appearance
+                            <div class="segmented" id="appearance" role="group" aria-label="Appearance">
+                                <button type="button" class="seg-btn active" data-appearance="light">Light</button>
+                                <button type="button" class="seg-btn" data-appearance="dark">Dark</button>
                             </div>
-                        </label>
+                        </div>
                         <label class="control-label">
-                            Pen Width
+                            Pen width
                             <div class="slider-row">
                                 <input
                                     type="range"
@@ -634,7 +609,7 @@
                             </select>
                         </label>
                         <label class="control-label">
-                            Pen Colors
+                            Pen colors
                             <div class="pen-colors">
                                 <input type="color" id="opt-stroke-color" value="#313639" aria-label="Pen 1 color" />
                                 <input type="color" id="opt-pen2-color" value="#d6341c" aria-label="Pen 2 color" style="display: none" />
@@ -642,7 +617,7 @@
                             </div>
                         </label>
                         <label class="control-label" id="pen-split-row" style="display: none">
-                            Split Between Pens
+                            Split between pens
                             <select id="opt-pen-split">
                                 <option value="alt">Take turns</option>
                                 <option value="bands">Top to bottom bands</option>
@@ -651,7 +626,7 @@
                             </select>
                         </label>
                         <label class="control-label">
-                            Weight Variation
+                            Weight variation
                             <div class="slider-row">
                                 <input
                                     type="range"
@@ -672,18 +647,18 @@
                                 <option value="kraft">Kraft paper</option>
                                 <option value="black">Black paper</option>
                                 <option value="transparent">Transparent</option>
-                                <option value="custom">Custom Color</option>
+                                <option value="custom">Custom color</option>
                             </select>
                         </label>
                         <div class="toggle-row">
-                            <label for="opt-ink-preview">Ink Preview</label>
+                            <label for="opt-ink-preview">Ink preview</label>
                             <label class="switch">
                                 <input type="checkbox" id="opt-ink-preview" />
                                 <span class="slider"></span>
                             </label>
                         </div>
                         <label class="control-label" id="bg-color-row" style="display: none">
-                            Background Color
+                            Background color
                             <input type="color" id="opt-bg-color" value="#ffffff" />
                         </label>
                     </div>
@@ -691,10 +666,10 @@
 
                 <!-- Output dimensions -->
                 <section class="panel">
-                    <h3 class="panel-title" data-toggle="panel-dimensions">Output Dimensions</h3>
+                    <h3 class="panel-title" data-toggle="panel-dimensions">Output dimensions</h3>
                     <div class="panel-body" id="panel-dimensions">
                         <label class="control-label">
-                            Paper Preset
+                            Paper preset
                             <select id="opt-paper-preset">
                                 <option value="custom">Custom</option>
                                 <option value="148x210">A5 (148 x 210 mm)</option>
@@ -714,7 +689,7 @@
                         <label class="control-label">
                             Units
                             <select id="opt-units">
-                                <option value="mm" selected>Millimetres</option>
+                                <option value="mm" selected>Millimeters</option>
                                 <option value="in">Inches</option>
                             </select>
                         </label>
@@ -847,7 +822,7 @@
                 <!-- Processing progress bar -->
                 <div id="progress-bar" style="display: none">
                     <div id="progress-fill"></div>
-                    <span id="progress-text">Processing...</span>
+                    <span id="progress-text">Processing</span>
                 </div>
             </main>
 
@@ -860,7 +835,7 @@
                     </div>
                 </section>
                 <section class="panel">
-                    <h3 class="panel-title" data-toggle="panel-info">Selection Info</h3>
+                    <h3 class="panel-title" data-toggle="panel-info">Selection info</h3>
                     <div class="panel-body" id="panel-info">
                         <div id="selection-info">
                             <p class="muted">No selection</p>
@@ -872,15 +847,15 @@
                     <div class="panel-body" id="panel-stats">
                         <div id="stats-content">
                             <div class="stat-row">
-                                <span>Total Paths</span>
+                                <span>Total paths</span>
                                 <span id="stat-paths">0</span>
                             </div>
                             <div class="stat-row">
-                                <span>Total Points</span>
+                                <span>Total points</span>
                                 <span id="stat-points">0</span>
                             </div>
                             <div class="stat-row">
-                                <span>Render Time</span>
+                                <span>Render time</span>
                                 <span id="stat-time">-</span>
                             </div>
                             <div class="stat-row">
@@ -888,19 +863,19 @@
                                 <span id="stat-gpu">Off</span>
                             </div>
                             <div class="stat-row">
-                                <span>Est. Plot Time</span>
+                                <span>Est. plot time</span>
                                 <span id="stat-plot-time">-</span>
                             </div>
                             <div class="stat-row">
-                                <span>Draw Distance</span>
+                                <span>Draw distance</span>
                                 <span id="stat-draw-dist">-</span>
                             </div>
                             <div class="stat-row">
-                                <span>Travel Distance</span>
+                                <span>Travel distance</span>
                                 <span id="stat-travel-dist">-</span>
                             </div>
                             <div class="stat-row">
-                                <span>Pen Lifts</span>
+                                <span>Pen lifts</span>
                                 <span id="stat-pen-lifts">-</span>
                             </div>
                         </div>
@@ -910,10 +885,5 @@
         </div>
 
         <img id="source-img" crossorigin="Anonymous" style="display: none" />
-
-        <!-- Decorative data streams -->
-        <div class="data-stream" style="right: 15%; animation-delay: 0s"></div>
-        <div class="data-stream" style="right: 50%; animation-delay: 1s"></div>
-        <div class="data-stream" style="right: 85%; animation-delay: 2s"></div>
     </body>
 </html>
