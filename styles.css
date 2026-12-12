@@ -1284,11 +1284,16 @@ body.dark .segmented::before {
         width: var(--sidebar-w);
         min-width: var(--sidebar-w);
         transform: translateX(-100%);
-        transition: transform 300ms var(--ease);
+        visibility: hidden;
+        transition:
+            transform 300ms var(--ease),
+            visibility 0s linear 300ms;
         -webkit-overflow-scrolling: touch;
     }
     #sidebar-left.open {
         transform: translateX(0);
+        visibility: visible;
+        transition: transform 300ms var(--ease);
         box-shadow: 8px 0 32px rgba(9, 9, 11, 0.16);
     }
     #sidebar-right {

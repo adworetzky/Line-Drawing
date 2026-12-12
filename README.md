@@ -1,6 +1,8 @@
 # Line Drawing Studio
 
-A browser-based application that converts photographs into stylized line drawings using contour detection, line optimization, and vector rendering. Designed for pen plotters and digital art. All processing runs client-side — no server required.
+A browser-based tool for pen plotter drawings. It turns photographs into line drawings (contours, single-line squiggles and spirals, stippling, hatching) and also generates patterns from scratch: flow fields, ridgelines, moiré rings, harmonographs, Truchet tiles and single-stroke lettering. Sizes are in millimeters, drawings can be split across up to three pens, and everything runs client-side with no server required.
+
+Plotter studio, which used to be a separate tool, now lives here as Pattern mode.
 
 **Fully responsive** — works on desktop, tablet, and mobile.
 
@@ -47,12 +49,13 @@ A modern web browser with WebGL support (Chrome, Firefox, Edge, Safari).
 
 ### Basic Workflow
 
-1. **Load an image** — Drag and drop onto the source panel, or click to browse. The image appears as a semi-transparent overlay on the canvas so you can preview the composition.
-2. **Position the image** — Use the Fit Mode selector to choose how the image fills the canvas (Contain, Cover, or Manual). In Manual mode, adjust scale and position with sliders.
-3. **Pick a preset** — Choose Sketch, Technical, Hatched, Minimal, or Bold from the dropdown at the top of the sidebar, or dial in your own settings.
-4. **Generate** — Click the **Generate** button (or enable **Auto** to regenerate on every parameter change).
-5. **Edit** — Use the toolbar to select, move, or erase individual paths.
-6. **Export** — Save as PNG or SVG using the buttons in the top-right corner.
+1. **Choose Photo or Pattern** at the top of the settings. In Pattern mode, pick a pattern, a preset and a seed, then skip to Generate.
+2. **Load an image** — Drag and drop onto the source panel, or click to browse. The image appears as a semi-transparent overlay on the canvas so you can preview the composition.
+3. **Position the image** — Use the Fit Mode selector to choose how the image fills the canvas (Contain, Cover, or Manual). In Manual mode, adjust scale and position with sliders.
+4. **Pick a preset** — Choose Sketch, Technical, Hatched, Minimal, or Bold from the dropdown at the top of the sidebar, or dial in your own settings.
+5. **Generate** — Click the **Generate** button (or enable **Auto** to regenerate on every parameter change).
+6. **Edit** — Use the toolbar to select, move, or erase individual paths.
+7. **Export** — Save as PNG or SVG using the buttons in the top-right corner.
 
 ## Features
 
@@ -193,7 +196,7 @@ The app adapts to different screen sizes:
 ```
 Line-Drawing/
 ├── index.html            # Application layout
-├── styles.css            # Dark-themed responsive UI styles
+├── styles.css            # Light and dark responsive UI styles
 ├── js/
 │   ├── script.js         # Main application controller
 │   ├── LineRender.js     # Processing pipeline (contours, hatching, simplification, rendering)

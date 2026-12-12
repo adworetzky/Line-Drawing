@@ -1112,7 +1112,7 @@
             .map(function (g) {
                 var on = g === pattern.gen;
                 return (
-                    '<button type="button" class="pattern-gen-btn' +
+                    '<button type="button" class="ld-btn pattern-gen-btn' +
                     (on ? ' active' : '') +
                     '" data-gen="' +
                     g +

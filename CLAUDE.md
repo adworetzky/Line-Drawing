@@ -2,16 +2,19 @@
 
 ## Project Overview
 
-Line Drawing Studio is a browser-based application that converts photographs into stylized
-line drawings using contour detection, line optimization, and vector rendering. Designed for
-pen plotters and digital art. All processing runs client-side with no server or build step.
+Line Drawing Studio is a browser-based tool for pen plotter drawings. Photo mode turns
+photographs into line drawings; Pattern mode (formerly the separate Plotter studio repo)
+generates flow fields, ridgelines, moiré rings, harmonographs, Truchet tiles and lettering.
+All processing runs client-side with no server or build step. Output sizes are in millimeters
+(pixels = mm x DPI / 25.4).
 
 ## Tech Stack
 
 - **Vanilla JavaScript** (ES6, no framework, no build tools)
 - **HTML5 / CSS3** — single-page app in `index.html` + `styles.css`
 - **Paper.js 0.12.15** — vector graphics rendering & SVG export (loaded via CDN)
-- **OpenCV.js** — image processing via WebAssembly (loaded from `js/opencv.js`)
+- **OpenCV.js** — image processing via WebAssembly (`js/opencv.js`, loaded lazily by
+  `ensureOpenCV()` the first time a photo is traced)
 - **Simplify.js** — polyline simplification (third-party, `js/simplify.js`)
 - **WebGL** — GPU-accelerated image processing with GLSL shaders (`js/gpu.js`)
 
@@ -19,9 +22,10 @@ pen plotters and digital art. All processing runs client-side with no server or 
 
 ```
 index.html          — Full application layout and UI
-styles.css          — Dark-themed responsive CSS (custom properties, media queries)
+styles.css          — Light/dark responsive CSS (tokens in :root, dark overrides on body.dark)
 js/
   script.js         — Main app controller: UI wiring, presets, image loading, export
+  patterns.js       — Pattern generators (pure functions returning mm polylines), pen splits
   LineRender.js     — Processing pipeline: contour extraction, simplification, hatching, rendering
   editor.js         — Interactive editing: select/pan/erase tools, undo/redo history
   gpu.js            — WebGL shader programs (grayscale, threshold, Sobel, blur) with CPU fallback
@@ -38,6 +42,7 @@ All JS modules use the IIFE (Immediately Invoked Function Expression) pattern:
 - `LineRender` is exposed as `const LineRender = (function() { ... })()`
 - `Editor` is exposed as `const Editor = (function() { ... })()`
 - `GPUProcessor` is exposed as `const GPUProcessor = (function() { ... })()`
+- `Patterns` is exposed as `const Patterns = (function() { ... })()`
 
 Global dependencies available at runtime: `paper` (Paper.js), `cv` (OpenCV), `simplify` (Simplify.js).
 
@@ -74,7 +79,9 @@ npm run serve          # Start local dev server on port 8000
 
 - No build step — all files are served directly to the browser
 - No module bundler — dependencies loaded via `<script>` tags
-- CSS uses custom properties (variables) defined in `:root` in `styles.css`
+- CSS uses custom properties (variables) defined in `:root` in `styles.css`; dark mode
+  overrides them on `body.dark` (saved as `ld-appearance` in localStorage)
+- UI copy is sentence case, in US English
 - UI elements are referenced by ID using `document.getElementById()`
 - Responsive breakpoints: 1100px (hide right sidebar), 768px (mobile drawer), 480px (full-width)
 - The `assets/` and `output/` directories contain large binary files — avoid modifying
