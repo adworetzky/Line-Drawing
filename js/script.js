@@ -289,7 +289,7 @@
                 if (readOption('opt-auto-generate')) scheduleAutoGenerate();
             })
             .catch(function (error) {
-                alert('⚠️ Image Error\n\n' + error.message + '\n\nPlease use a smaller image.');
+                alert(error.message + '\n\nTry a smaller image.');
                 console.error('Image validation failed:', error);
                 imageLoaded = false;
                 // Reset to allow trying again
@@ -298,7 +298,7 @@
 
         img.onerror = function () {
             console.error('Failed to load image');
-            alert('Failed to load image. Please try a different file.');
+            alert('That image could not be opened. Try a different file.');
             imageLoaded = false;
         };
     }
@@ -1588,7 +1588,7 @@
         });
         if (groups.length < 2) {
             showNotice(
-                'Multi-colour export needs at least 2 layers. Increase Contour Levels or turn on hatching.'
+                'Multi-color export needs at least 2 layers. Raise contour levels or turn on hatching.'
             );
             return;
         }
@@ -2165,14 +2165,14 @@
 
     // Save current settings as a custom preset
     function saveCurrentPreset() {
-        var name = prompt('Enter preset name:');
+        var name = prompt('Name this preset');
         if (!name || name.trim() === '') return;
 
         name = name.trim();
 
         // Don't allow overwriting built-in presets
         if (PRESETS[name.toLowerCase()]) {
-            alert('Cannot overwrite built-in preset "' + name + '"');
+            alert('"' + name + '" is a built-in preset. Pick another name.');
             return;
         }
 
@@ -2182,7 +2182,7 @@
         saveCustomPresets(customPresets);
 
         updatePresetButtons();
-        alert('Preset "' + name + '" saved!');
+        // Saved; the new preset button appears in the list.
     }
 
     // Delete a custom preset
@@ -2492,41 +2492,29 @@
         });
     }
 
-    // ── Theme Switcher ──
+    // ── Appearance (light or dark interface) ──
+    // Follows the system setting until a choice is made, then remembers it.
     function setupThemeSwitcher() {
-        const themeButtons = document.querySelectorAll('.theme-btn');
-        const currentTheme = localStorage.getItem('edex-theme') || 'tron';
+        const buttons = document.querySelectorAll('#appearance .seg-btn');
+        const saved = localStorage.getItem('ld-appearance');
+        const prefersDark =
+            window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        localStorage.removeItem('edex-theme');
 
-        // Apply saved theme on load
-        if (currentTheme !== 'tron') {
-            document.body.className = 'theme-' + currentTheme;
+        function apply(mode) {
+            document.body.classList.toggle('dark', mode === 'dark');
+            buttons.forEach(function (b) {
+                const on = b.dataset.appearance === mode;
+                b.classList.toggle('active', on);
+                b.setAttribute('aria-pressed', on ? 'true' : 'false');
+            });
         }
 
-        // Update active button
-        themeButtons.forEach(function (btn) {
-            if (btn.dataset.theme === currentTheme) {
-                btn.classList.add('active');
-            }
-
+        apply(saved || (prefersDark ? 'dark' : 'light'));
+        buttons.forEach(function (btn) {
             btn.addEventListener('click', function () {
-                const theme = this.dataset.theme;
-
-                // Remove all theme classes
-                document.body.className = '';
-                if (theme !== 'tron') {
-                    document.body.classList.add('theme-' + theme);
-                }
-
-                // Update active state
-                themeButtons.forEach(function (b) {
-                    b.classList.remove('active');
-                });
-                this.classList.add('active');
-
-                // Save preference
-                localStorage.setItem('edex-theme', theme);
-
-                // Removed glitch effect on theme change
+                apply(this.dataset.appearance);
+                localStorage.setItem('ld-appearance', this.dataset.appearance);
             });
         });
     }
