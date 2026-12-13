@@ -37,6 +37,8 @@
 
     // Background removal state
     let bgRemovalLibrary = null; // Lazy-loaded @imgly/background-removal
+    let penWidthTouched = false; // the person moved the pen width slider
+    const SKETCH_PEN_MM = 0.5;
     let bgRemovalLoading = null; // Promise while the library is loading
     let originalImageSrc = null; // Store original before bg removal
     let bgRemovedImageSrc = null; // Store processed image
@@ -45,7 +47,7 @@
     const PRESETS = {
         sketch: {
             'opt-render-mode': 'sketch',
-            'opt-stroke-width': 0.25,
+            'opt-stroke-width': 0.5,
             'opt-weight-var': 0
         },
         soft: {
@@ -1075,7 +1077,8 @@
         });
         $('opt-ink-preview').addEventListener('change', applyInkPreview);
         // Pen width applies straight away, without tracing the photo again.
-        $('opt-stroke-width').addEventListener('input', function () {
+        $('opt-stroke-width').addEventListener('input', function (e) {
+            if (e.isTrusted) penWidthTouched = true;
             if (!canvasDim || mode === 'pattern') return;
             var px = penWidthPx(canvasDim.dpi);
             var weightVar = readOption('opt-weight-var');
@@ -2531,6 +2534,10 @@
 
     function setupRenderModeToggle() {
         $('opt-render-mode').addEventListener('change', function () {
+            // Sketch reads best with a bolder pen, like a felt-tip. Only
+            // swap it in while the pen width is still the untouched default.
+            if (this.value === 'sketch' && !penWidthTouched && +$('opt-stroke-width').value === 0.3)
+                setControlValue('opt-stroke-width', SKETCH_PEN_MM);
             updateRenderModeUI();
             scheduleAutoGenerate();
         });
