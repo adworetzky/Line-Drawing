@@ -205,9 +205,19 @@
     }
 
     function penColors() {
-        return ['opt-stroke-color', 'opt-pen2-color', 'opt-pen3-color'].map(function (id) {
+        return PEN_IDS.map(function (id) {
             return readOption(id) || '#313639';
         });
+    }
+
+    var PEN_IDS = ['opt-stroke-color', 'opt-pen2-color', 'opt-pen3-color', 'opt-pen4-color'];
+
+    // Color layers give each pen its own layer of the photo, so pens always split by layer.
+    function colorLayersOn() {
+        return mode === 'photo' && readOption('opt-render-mode') === 'colors';
+    }
+    function penSplitMode() {
+        return colorLayersOn() ? 'layer' : readOption('opt-pen-split');
     }
 
     function paperColor() {
@@ -766,6 +776,7 @@
                 applyPenSplit();
                 updateStats(result);
                 updateLayers(result);
+                decorate(true);
                 // Hide the photo overlay so the drawing itself is visible.
                 $('c-input').classList.add('hide-source');
                 $('btn-toggle-source').classList.remove('active');
@@ -880,6 +891,87 @@
         };
     }
 
+    // The photo's colour [r, g, b] (0..1) at a point in mm, from a grid of small cells
+    // (about 0.25 mm) softened by a few blur passes; null outside the photo.
+    function makeColorFn(canvas, dpi, rect, soft) {
+        var w = canvas.width;
+        var h = canvas.height;
+        var data = canvas
+            .getContext('2d', { willReadFrequently: true })
+            .getImageData(0, 0, w, h).data;
+        var k = dpi / 25.4;
+        var cell = Math.max(1, Math.round(k * 0.25));
+        var x0 = Math.max(0, Math.floor(rect.x));
+        var y0 = Math.max(0, Math.floor(rect.y));
+        var x1 = Math.min(w, Math.ceil(rect.x + rect.w));
+        var y1 = Math.min(h, Math.ceil(rect.y + rect.h));
+        var gw = Math.max(1, Math.ceil((x1 - x0) / cell));
+        var gh = Math.max(1, Math.ceil((y1 - y0) / cell));
+        var G = new Float32Array(gw * gh * 3);
+        var sub = Math.max(1, Math.floor(cell / 3));
+        for (var gy = 0; gy < gh; gy++) {
+            for (var gx = 0; gx < gw; gx++) {
+                var r = 0;
+                var g = 0;
+                var b = 0;
+                var n = 0;
+                var ey = Math.min(y1, y0 + (gy + 1) * cell);
+                var ex = Math.min(x1, x0 + (gx + 1) * cell);
+                for (var y = y0 + gy * cell; y < ey; y += sub) {
+                    for (var x = x0 + gx * cell; x < ex; x += sub) {
+                        var i = (x + y * w) * 4;
+                        // See-through pixels (a removed background) read as white paper.
+                        var a = data[i + 3] / 255;
+                        r += (data[i] * a) / 255 + 1 - a;
+                        g += (data[i + 1] * a) / 255 + 1 - a;
+                        b += (data[i + 2] * a) / 255 + 1 - a;
+                        n++;
+                    }
+                }
+                var o = (gx + gy * gw) * 3;
+                G[o] = n ? r / n : 1;
+                G[o + 1] = n ? g / n : 1;
+                G[o + 2] = n ? b / n : 1;
+            }
+        }
+        for (var pass = 0; pass < (soft | 0); pass++) {
+            var B = new Float32Array(G.length);
+            for (var yy = 0; yy < gh; yy++) {
+                for (var xx = 0; xx < gw; xx++) {
+                    var sr = 0;
+                    var sg = 0;
+                    var sb = 0;
+                    var c = 0;
+                    for (var dy = -1; dy <= 1; dy++) {
+                        var ny = yy + dy;
+                        if (ny < 0 || ny >= gh) continue;
+                        for (var dx = -1; dx <= 1; dx++) {
+                            var nx = xx + dx;
+                            if (nx < 0 || nx >= gw) continue;
+                            var q = (nx + ny * gw) * 3;
+                            sr += G[q];
+                            sg += G[q + 1];
+                            sb += G[q + 2];
+                            c++;
+                        }
+                    }
+                    var t = (xx + yy * gw) * 3;
+                    B[t] = sr / c;
+                    B[t + 1] = sg / c;
+                    B[t + 2] = sb / c;
+                }
+            }
+            G = B;
+        }
+        return function (xm, ym) {
+            var u = Math.floor((xm * k - x0) / cell);
+            var v = Math.floor((ym * k - y0) / cell);
+            if (u < 0 || v < 0 || u >= gw || v >= gh) return null;
+            var o2 = (u + v * gw) * 3;
+            return [G[o2], G[o2 + 1], G[o2 + 2]];
+        };
+    }
+
     function renderWave(kind) {
         var t0 = performance.now();
         var dim = canvasDim;
@@ -907,12 +999,25 @@
                         ((e && e.message) || '');
                 });
         }
+        if (gen.needsColor) {
+            params._rgb = makeColorFn($('c-input'), dim.dpi, contentRect, params.soft);
+            params._pens = penColors();
+            params._paper = paperColor() || '#ffffff';
+            params._count = penCount();
+        }
         return prepare.then(function () {
             setProgress(90, 'Drawing strokes...');
             var dark = makeDarkFn($('c-input'), dim.dpi, contentRect);
             var seed = gen.seeded ? sketchSeed : 1;
             var res = Patterns.generate(kind, params, seed, box, dark);
-            var result = drawPolylines(res.lines, box, seed, gen.name, t0, gen.layers);
+            var result = drawPolylines(
+                res.lines,
+                box,
+                seed,
+                gen.name,
+                t0,
+                res.layerNames || gen.layers
+            );
             result.note = res.note;
             return result;
         });
@@ -928,7 +1033,7 @@
         var pens = penCount();
         var colors = penColors();
         var sw = penWidthPx(dim.dpi);
-        var split = Patterns.splitPens(lines, pens, readOption('opt-pen-split'), box, seed);
+        var split = Patterns.splitPens(lines, pens, penSplitMode(), box, seed);
         paper.project.activeLayer.removeChildren();
         var paths = 0;
         var points = 0;
@@ -988,7 +1093,7 @@
             : { x: 0, y: 0, w: canvasDim.widthMm, h: canvasDim.heightMm };
         var pick = Patterns.penPicker(
             pens,
-            readOption('opt-pen-split'),
+            penSplitMode(),
             box,
             mode === 'pattern' ? pattern.seed : 1
         );
@@ -1005,7 +1110,11 @@
         items.forEach(function (p, i) {
             var key;
             var label;
-            if (pens > 1) {
+            if (pens > 1 && p.data.fixedPen != null) {
+                // The label and letter outlines stay with the pen they were made for.
+                key = Math.min(pens - 1, p.data.fixedPen);
+                label = 'Pen ' + (key + 1);
+            } else if (pens > 1) {
                 var c = p.bounds.center;
                 key = pick(i, c.x / k, c.y / k, p.data.layer || 0);
                 label = 'Pen ' + (key + 1);
@@ -1051,14 +1160,22 @@
 
     function penSettingsChanged() {
         var pens = penCount();
-        show($('opt-pen2-color'));
-        show($('opt-pen3-color'));
-        if (pens < 2) hide($('opt-pen2-color'));
-        if (pens < 3) hide($('opt-pen3-color'));
-        if (pens > 1) show($('pen-split-row'));
+        PEN_IDS.forEach(function (id, i) {
+            if (i < pens) show($(id));
+            else hide($(id));
+        });
+        if (pens > 1 && !colorLayersOn()) show($('pen-split-row'));
         else hide($('pen-split-row'));
+        if (waveParams.colors) {
+            waveParams.colors._count = pens;
+            if (colorLayersOn()) showParamsFor($('wave-options'), 'colors', waveParams.colors);
+        }
         if (mode === 'pattern') {
             schedulePattern();
+        } else if (colorLayersOn()) {
+            // Each pen is a layer of the photo, so a new pen count needs a new drawing.
+            if (liveGroups().length) applyPenSplit();
+            scheduleAutoGenerate();
         } else if (liveGroups().length) {
             applyPenSplit();
             updateLayers();
@@ -1069,12 +1186,15 @@
     function setupPens() {
         $('opt-pens').addEventListener('change', penSettingsChanged);
         $('opt-pen-split').addEventListener('change', penSettingsChanged);
-        ['opt-stroke-color', 'opt-pen2-color', 'opt-pen3-color'].forEach(function (id) {
+        PEN_IDS.forEach(function (id) {
             $(id).addEventListener('input', function () {
                 if (mode === 'pattern') schedulePattern();
                 else recolorPens();
+                // Color layers that match pen colors need drawing again.
+                if (colorLayersOn() && waveParams.colors.sep === 'match') scheduleAutoGenerate();
             });
         });
+        setupPalette();
         $('opt-ink-preview').addEventListener('change', applyInkPreview);
         // Pen width applies straight away, without tracing the photo again.
         $('opt-stroke-width').addEventListener('input', function (e) {
@@ -1088,6 +1208,297 @@
             paper.view.draw();
         });
         penSettingsChanged();
+    }
+
+    // ── Pen colors from the photo, shuffled, or CMYK ──
+    function setPenColors(list) {
+        list.forEach(function (c, i) {
+            var el = $(PEN_IDS[i]);
+            if (!el || !c) return;
+            el.value = c;
+        });
+        // One redraw for the lot, not one per pen.
+        if (mode === 'pattern') schedulePattern();
+        else recolorPens();
+        if (colorLayersOn() && waveParams.colors.sep === 'match') scheduleAutoGenerate();
+    }
+
+    function setupPalette() {
+        $('btn-pens-photo').addEventListener('click', function () {
+            if (!imageLoaded) {
+                showNotice('Load a photo first, then its colors can become the pens.');
+                return;
+            }
+            var cv = $('c-input');
+            var data = cv.getContext('2d', { willReadFrequently: true }).getImageData(
+                0,
+                0,
+                cv.width,
+                cv.height
+            ).data;
+            var rect = contentRect || { x: 0, y: 0, w: cv.width, h: cv.height };
+            setPenColors(
+                ColorLayers.Palette.fromPhoto(
+                    data,
+                    cv.width,
+                    cv.height,
+                    rect,
+                    penCount(),
+                    paperColor() || '#ffffff'
+                )
+            );
+        });
+        $('btn-pens-shuffle').addEventListener('click', function () {
+            setPenColors(ColorLayers.Palette.shuffle(penCount()));
+        });
+        $('btn-pens-cmyk').addEventListener('click', function () {
+            setPenColors(ColorLayers.Palette.cmyk(penCount()));
+        });
+    }
+
+    // ── Text knockout and plot label ──
+    // Both are laid over the finished drawing. The drawing as it was before them is kept,
+    // so changing the text or the label doesn't trace the photo again.
+    var baseDrawing = null;
+    var decorToken = 0;
+
+    function knockoutSettings() {
+        return {
+            on: !!readOption('opt-ko-on'),
+            text: $('opt-ko-text').value,
+            font: readOption('opt-ko-font'),
+            size: +readOption('opt-ko-size'),
+            x: +readOption('opt-ko-x'),
+            y: +readOption('opt-ko-y'),
+            rot: +readOption('opt-ko-rot'),
+            lead: +readOption('opt-ko-lead'),
+            gap: +readOption('opt-ko-gap'),
+            inside: readOption('opt-ko-cut') === 'in',
+            outline: !!readOption('opt-ko-outline')
+        };
+    }
+
+    function labelSettings() {
+        return {
+            on: !!readOption('opt-label-on'),
+            text: $('opt-label-text').value,
+            title: $('opt-label-title').value,
+            pos: readOption('opt-label-pos'),
+            size: +readOption('opt-label-size'),
+            pen: readOption('opt-label-pen')
+        };
+    }
+
+    // The pen with the darkest ink, for outlines that should read clearly.
+    function darkestPen() {
+        var pens = penCount();
+        var best = 0;
+        var bestL = 2;
+        penColors()
+            .slice(0, pens)
+            .forEach(function (c, i) {
+                var rgb = ColorLayers.hexRgb(c);
+                var l = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+                if (l < bestL) {
+                    bestL = l;
+                    best = i;
+                }
+            });
+        return best;
+    }
+
+    function labelText(o) {
+        var d = new Date();
+        var pad = function (n) {
+            return (n < 10 ? '0' : '') + n;
+        };
+        var date = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+        var seed = mode === 'pattern' ? pattern.seed : sketchSeed;
+        return o.text
+            .replace(/\{title\}/gi, o.title || '')
+            .replace(/\{date\}/gi, date)
+            .replace(/\{size\}/gi, sizeLabel(getCanvasDimensions()))
+            .replace(/\{pens\}/gi, penCount() + (penCount() > 1 ? ' pens' : ' pen'))
+            .replace(/\{seed\}/gi, '#' + seed)
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
+    // Put decor lines (mm) on the canvas, in their pen's group.
+    function addDecorLines(lines, pen, name) {
+        var k = canvasDim.dpi / 25.4;
+        var pens = penCount();
+        pen = Math.min(pens - 1, pen);
+        var groupName = pens > 1 ? 'Pen ' + (pen + 1) : name;
+        var g = liveGroups().find(function (x) {
+            return x.name === groupName;
+        });
+        var colors = penColors();
+        if (!g) {
+            g = new paper.Group();
+            g.name = groupName;
+            g.strokeColor = colors[pens > 1 ? pen : 0];
+            g.strokeWidth = penWidthPx(canvasDim.dpi);
+        }
+        lines.forEach(function (l) {
+            var path = new paper.Path({
+                segments: l.map(function (q) {
+                    return [q[0] * k, q[1] * k];
+                }),
+                insert: false
+            });
+            path.strokeColor = g.strokeColor || colors[0];
+            path.strokeWidth = penWidthPx(canvasDim.dpi);
+            path.strokeCap = 'round';
+            path.strokeJoin = 'round';
+            path.strokeScaling = true;
+            path.data = { decor: true, fixedPen: pen, layer: 999, layerName: name };
+            g.addChild(path);
+        });
+    }
+
+    function pageBox() {
+        var m = marginIn() * 25.4;
+        return { x: m, y: m, w: canvasDim.widthMm - 2 * m, h: canvasDim.heightMm - 2 * m, m: m };
+    }
+
+    function applyKnockout(o) {
+        var page = pageBox();
+        var mask = Decor.makeMask(o, page, canvasDim.widthMm, canvasDim.heightMm);
+        if (!mask) return;
+        var k = canvasDim.dpi / 25.4;
+        Decor.knockout(liveGroups(), mask, k, o.inside, Patterns.rdp);
+        if (o.outline) addDecorLines(Decor.outline(mask), darkestPen(), 'Text outline');
+    }
+
+    function applyLabel(o) {
+        var text = labelText(o);
+        if (!text) return;
+        var res = Patterns.generate(
+            'text',
+            { txt: text, size: o.size, pass: 1, slant: 0, bold: 0, round: 1, track: 1, lead: 1.4 },
+            1,
+            { x: 0, y: 0, w: 4000, h: 200 }
+        );
+        var lines = res.lines;
+        if (!lines.length) return;
+        var x0 = 1e9;
+        var y0 = 1e9;
+        var x1 = -1e9;
+        var y1 = -1e9;
+        lines.forEach(function (l) {
+            l.forEach(function (q) {
+                x0 = Math.min(x0, q[0]);
+                x1 = Math.max(x1, q[0]);
+                y0 = Math.min(y0, q[1]);
+                y1 = Math.max(y1, q[1]);
+            });
+        });
+        var w = x1 - x0;
+        var h = y1 - y0;
+        var page = pageBox();
+        var W = canvasDim.widthMm;
+        var H = canvasDim.heightMm;
+        var vertical = o.pos === 'rv';
+        // Sit the label in the middle of the margin, lined up with the drawing's edge.
+        var room = page.m;
+        if (room < h + 1) showNotice('The margin is narrow, so the label runs close to the drawing.');
+        var place;
+        if (vertical) {
+            var cxv = Math.min(W - h / 2 - 1, W - room / 2);
+            place = function (q) {
+                // Turned to read upward, starting at the drawing's bottom corner.
+                return [cxv - h / 2 + (q[1] - y0), page.y + page.h - (q[0] - x0)];
+            };
+        } else {
+            var top = Math.min(H - h - 1, page.y + page.h + Math.max(0.5, (room - h) / 2));
+            var left =
+                o.pos === 'bl' ? page.x : o.pos === 'bc' ? page.x + (page.w - w) / 2 : page.x + page.w - w;
+            place = function (q) {
+                return [left + q[0] - x0, top + q[1] - y0];
+            };
+        }
+        var pen = o.pen === 'dark' ? darkestPen() : parseInt(o.pen) || 0;
+        addDecorLines(
+            lines.map(function (l) {
+                return l.map(place);
+            }),
+            pen,
+            'Label'
+        );
+    }
+
+    function snapshotDrawing() {
+        return liveGroups().map(function (g) {
+            return g.clone({ insert: false });
+        });
+    }
+
+    function restoreDrawing(saved) {
+        liveGroups().forEach(function (g) {
+            g.remove();
+        });
+        saved.forEach(function (g) {
+            paper.project.activeLayer.addChild(g.clone({ insert: false }));
+        });
+        if (mode === 'photo') applyPenSplit();
+    }
+
+    /**
+     * Lay the text knockout and the label over the drawing. fresh: the drawing was just
+     * made, so keep it as the base; otherwise start again from the kept base.
+     */
+    function decorate(fresh) {
+        if (!paperReady || !canvasDim) return Promise.resolve();
+        var token = ++decorToken;
+        if (fresh) baseDrawing = null;
+        var ko = knockoutSettings();
+        var lab = labelSettings();
+        if (!ko.on && !lab.on && !baseDrawing) return Promise.resolve();
+        var fontReady = ko.on ? Decor.loadFont(ko.font) : Promise.resolve();
+        return fontReady.then(function () {
+            if (token !== decorToken || !liveGroups().length) return;
+            if (baseDrawing) restoreDrawing(baseDrawing);
+            if (!ko.on && !lab.on) {
+                baseDrawing = null;
+            } else {
+                if (!baseDrawing) baseDrawing = snapshotDrawing();
+                try {
+                    if (ko.on) applyKnockout(ko);
+                    if (lab.on) applyLabel(lab);
+                } catch (e) {
+                    console.error('Text error:', e);
+                    showNotice('The text could not be added: ' + (e.message || e));
+                }
+            }
+            applyInkPreview();
+            paper.view.draw();
+            updateStats();
+            updateLayers();
+        });
+    }
+
+    var decorTimer = null;
+    function decorChanged() {
+        $('ko-options').style.display = readOption('opt-ko-on') ? '' : 'none';
+        $('label-options').style.display = readOption('opt-label-on') ? '' : 'none';
+        clearTimeout(decorTimer);
+        decorTimer = setTimeout(function () {
+            if (mode === 'pattern') {
+                schedulePattern();
+                return;
+            }
+            if (!liveGroups().length) return;
+            if (Editor.initialized) Editor.saveSnapshot();
+            decorate(false);
+        }, 120);
+    }
+
+    function setupDecor() {
+        var panel = $('panel-text');
+        panel.addEventListener('input', decorChanged);
+        panel.addEventListener('change', decorChanged);
+        decorChanged();
     }
 
     // ── Patterns ──
@@ -1319,6 +1730,7 @@
         updateStats(result);
         updateLayers();
         savePatternState();
+        decorate(true);
     }
 
     function setupPatterns() {
@@ -2448,6 +2860,7 @@
         'opt-pen-split',
         'opt-pen2-color',
         'opt-pen3-color',
+        'opt-pen4-color',
         'opt-stroke-color',
         'opt-ink-preview',
         'opt-background',
@@ -2461,7 +2874,7 @@
             .querySelectorAll('#sidebar-left input, #sidebar-left select')
             .forEach(function (el) {
                 if (el.id === 'opt-auto-generate' || el.id === 'file-input') return;
-                if (el.closest('#pattern-params, #wave-options')) return;
+                if (el.closest('#pattern-params, #wave-options, #panel-text')) return;
                 var evt = el.type === 'range' ? 'input' : 'change';
                 el.addEventListener(evt, function () {
                     // These change the look of the drawing without tracing the photo again.
@@ -2517,6 +2930,9 @@
         if (renderMode === 'lines') show($('section-hatching'));
         else hide($('section-hatching'));
         var waveBox = $('wave-options');
+        if (waveParams.colors) waveParams.colors._count = penCount();
+        if (penCount() > 1 && renderMode !== 'colors') show($('pen-split-row'));
+        else hide($('pen-split-row'));
         if (wave) {
             buildParamControls(waveBox, renderMode, waveParams[renderMode]);
             if (Patterns.GENERATORS[renderMode].seeded) {
@@ -2538,6 +2954,13 @@
             // swap it in while the pen width is still the untouched default.
             if (this.value === 'sketch' && !penWidthTouched && +$('opt-stroke-width').value === 0.3)
                 setControlValue('opt-stroke-width', SKETCH_PEN_MM);
+            // Color layers need more than one pen: start from four CMYK inks.
+            if (this.value === 'colors' && penCount() === 1) {
+                $('opt-pens').value = '4';
+                setPenColors(ColorLayers.Palette.cmyk(4));
+                penSettingsChanged();
+                showNotice('Color layers use 4 pens, set to CMYK inks. Change them under Style.');
+            }
             updateRenderModeUI();
             scheduleAutoGenerate();
         });
@@ -2844,6 +3267,7 @@
         setupDimensionControls();
         setupMobileSidebar();
         setupPens();
+        setupDecor();
         setupAutoGenerate();
         setupModeSwitch();
 

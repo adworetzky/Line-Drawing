@@ -1583,7 +1583,7 @@ const Patterns = (function () {
                 lines.push(c);
             }
         }
-        return { lines: lines, note: raw.note || '' };
+        return { lines: lines, note: raw.note || '', layerNames: raw.layerNames };
     }
 
     /**
