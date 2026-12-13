@@ -36,7 +36,9 @@
         "LineRender": "readonly",
         "Editor": "readonly",
         "GPUProcessor": "readonly",
-        "Patterns": "readonly"
+        "Patterns": "readonly",
+        "ColorLayers": "readonly",
+        "Decor": "readonly"
       }
     },
     {
