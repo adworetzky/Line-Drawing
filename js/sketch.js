@@ -1436,6 +1436,7 @@ const Sketch = (function () {
                     ['contour', 'Clean contour (AI)'],
                     ['flow', 'Flow (no download)']
                 ],
+                null,
                 'sketch'
             ],
             ['res', 'Detail', 384, 1024, 64, 768],
