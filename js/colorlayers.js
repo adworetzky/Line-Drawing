@@ -126,8 +126,9 @@ const ColorLayers = (function () {
             test: function (i, c) {
                 const v = cmyk(c)[chans[i]];
                 const mid = means[i] + P.level + (P['p' + (i + 1)] || 0);
-                if (P.fill === 'above') return v > mid;
-                return v > mid - P.band && v < mid + P.band;
+                if (P.fill === 'above') return v > Math.max(mid, 0.04);
+                // Paper with next to no ink of this colour stays blank.
+                return v > Math.max(mid - P.band, 0.1) && v < mid + P.band;
             },
             value: function (i, c) {
                 return cmyk(c)[chans[i]];
@@ -261,14 +262,14 @@ const ColorLayers = (function () {
                 null,
                 'band'
             ],
-            ['band', 'Band width', 0.04, 0.6, 0.01, 0.22],
+            ['band', 'Band width', 0.04, 0.6, 0.01, 0.18],
             ['level', 'Level', -0.5, 0.5, 0.01, 0],
             ['p1', 'Pen 1 shift', -0.5, 0.5, 0.01, 0],
             ['p2', 'Pen 2 shift', -0.5, 0.5, 0.01, 0],
             ['p3', 'Pen 3 shift', -0.5, 0.5, 0.01, 0],
             ['p4', 'Pen 4 shift', -0.5, 0.5, 0.01, 0],
             ['keep', 'Keep light areas blank', 0, 1, 0.01, 0.5],
-            ['spacing', 'Line spacing (mm)', 0.3, 3, 0.05, 0.8],
+            ['spacing', 'Line spacing (mm)', 0.3, 3, 0.05, 1],
             ['warp', 'Warp (mm)', 0, 12, 0.1, 3],
             ['wscale', 'Warp scale', 0.005, 0.2, 0.005, 0.04],
             ['lift', 'Lift (mm)', 0, 3, 0.05, 0.5],

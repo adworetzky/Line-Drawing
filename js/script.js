@@ -1368,7 +1368,12 @@
         if (!mask) return;
         var k = canvasDim.dpi / 25.4;
         Decor.knockout(liveGroups(), mask, k, o.inside, Patterns.rdp);
-        if (o.outline) addDecorLines(Decor.outline(mask), darkestPen(), 'Text outline');
+        if (o.outline) {
+            var outlines = Decor.outline(mask).map(function (l) {
+                return Patterns.rdp(l, 0.04);
+            });
+            addDecorLines(outlines, darkestPen(), 'Text outline');
+        }
     }
 
     function applyLabel(o) {
