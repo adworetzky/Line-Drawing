@@ -1013,15 +1013,13 @@
             }
             if (!(key in byName)) {
                 byName[key] = buckets.length;
-                buckets.push({ key: key, name: label, items: [] });
+                buckets.push({ key: key, name: label, rank: p.data.layer || 0, items: [] });
             }
             buckets[byName[key]].items.push(p);
         });
-        if (pens > 1) {
-            buckets.sort(function (a, b) {
-                return a.key - b.key;
-            });
-        }
+        buckets.sort(function (a, b) {
+            return pens > 1 ? a.key - b.key : a.rank - b.rank;
+        });
         groups.forEach(function (g) {
             g.remove();
         });
