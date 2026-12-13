@@ -1191,7 +1191,7 @@
                 if (mode === 'pattern') schedulePattern();
                 else recolorPens();
                 // Color layers that match pen colors need drawing again.
-                if (colorLayersOn() && waveParams.colors.sep === 'match') scheduleAutoGenerate();
+                redrawColorMatch();
             });
         });
         setupPalette();
@@ -1220,7 +1220,19 @@
         // One redraw for the lot, not one per pen.
         if (mode === 'pattern') schedulePattern();
         else recolorPens();
-        if (colorLayersOn() && waveParams.colors.sep === 'match') scheduleAutoGenerate();
+        redrawColorMatch();
+    }
+
+    // When color layers split the photo by the pen colors, a new pen color
+    // changes which lines each pen gets, so draw again (Auto or not).
+    var colorMatchTimer = null;
+    function redrawColorMatch() {
+        if (!colorLayersOn() || waveParams.colors.sep !== 'match') return;
+        if (mode === 'pattern' || !imageLoaded) return;
+        clearTimeout(colorMatchTimer);
+        colorMatchTimer = setTimeout(function () {
+            if (!processing) generate();
+        }, 250);
     }
 
     function setupPalette() {
