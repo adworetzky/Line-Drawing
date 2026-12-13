@@ -549,11 +549,13 @@
             return URL.createObjectURL(blob);
         } catch (error) {
             console.error('Background removal failed:', error);
-            updateBgRemovalStatus(
-                "Couldn't remove the background. Check your connection, reload the page and try again.",
-                false,
-                true
-            );
+            var message =
+                "Couldn't remove the background. Check your connection, reload the page and try again.";
+            // Add ?debug to the page address to see the technical reason here as well.
+            if (/[?&]debug\b/.test(location.search)) {
+                message += ' (' + (error && error.message ? error.message : String(error)) + ')';
+            }
+            updateBgRemovalStatus(message, false, true);
             throw error;
         }
     }
