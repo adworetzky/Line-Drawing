@@ -469,10 +469,11 @@
     }
 
     // ── Background Removal (lazy-loaded) ──
-    // jsDelivr's +esm build bundles the library's own imports (onnxruntime-web, zod,
-    // lodash, ndarray) so the browser can load it as a module. The model and WebAssembly
-    // files come from the library's own default location.
-    var BG_REMOVAL_URL = 'https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.4.5/+esm';
+    // The library's own imports (onnxruntime-web, zod, lodash, ndarray) are resolved by
+    // the import map in index.html. jsDelivr's +esm bundle can't be used: its lodash
+    // build has no named "memoize" export, so the import fails. The model and
+    // WebAssembly files come from the library's own default location.
+    var BG_REMOVAL_URL = 'https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.4.5/dist/index.mjs';
 
     async function loadBackgroundRemovalLibrary() {
         if (bgRemovalLibrary) return bgRemovalLibrary;
@@ -532,18 +533,12 @@
             const input = await imageToPngBlob(src);
             updateBgRemovalStatus('Removing background...', true);
 
-            var blob;
-            try {
-                // Inference runs in a worker so the page stays responsive.
-                blob = await removeBackground(input, { progress: bgProgress });
-            } catch (workerError) {
-                // Some browsers can't start the library's worker; run it on the page instead.
-                console.warn('Background removal worker failed, retrying on the page:', workerError);
-                blob = await removeBackground(input, {
-                    progress: bgProgress,
-                    proxyToWorker: false
-                });
-            }
+            // Run on the page, not in a worker: the worker would have to load from the
+            // CDN, which browsers don't allow from another site.
+            const blob = await removeBackground(input, {
+                progress: bgProgress,
+                proxyToWorker: false
+            });
 
             updateBgRemovalStatus('Background removed', false);
             return URL.createObjectURL(blob);
