@@ -1155,7 +1155,7 @@
             g.strokeColor = pens > 1 && m ? colors[+m[1] - 1] || colors[0] : colors[0];
         });
         updateLayers();
-        paper.view.draw();
+        if (paper.view) paper.view.draw();
     }
 
     function penSettingsChanged() {
@@ -2975,8 +2975,13 @@
             // yellow, key), like PlotMaker, whatever pens were set before.
             if (this.value === 'colors') {
                 $('opt-pens').value = '4';
-                setPenColors(ColorLayers.Palette.cmyk(4));
-                penSettingsChanged();
+                try {
+                    setPenColors(ColorLayers.Palette.cmyk(4));
+                    penSettingsChanged();
+                } catch (e) {
+                    // Nothing drawn yet: the panel below must still switch over.
+                    console.warn(e);
+                }
                 showNotice('Color layers start with cyan, magenta, yellow and black pens. Change them under Style.');
             }
             updateRenderModeUI();
