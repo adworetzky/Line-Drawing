@@ -35,7 +35,7 @@
 
     // Background removal state
     let bgRemovalLibrary = null; // Lazy-loaded @imgly/background-removal
-    let bgRemovalLoading = false;
+    let bgRemovalLoading = null; // Promise while the library is loading
     let originalImageSrc = null; // Store original before bg removal
     let bgRemovedImageSrc = null; // Store processed image
 
@@ -276,6 +276,7 @@
                 show($('canvas-wrapper'));
 
                 // Store original image and reset background removal state
+                if (bgRemovedImageSrc) URL.revokeObjectURL(bgRemovedImageSrc);
                 originalImageSrc = src;
                 bgRemovedImageSrc = null;
                 $('opt-remove-bg').checked = false;
@@ -468,65 +469,123 @@
     }
 
     // ── Background Removal (lazy-loaded) ──
+    // jsDelivr's +esm build bundles the library's own imports (onnxruntime-web, zod,
+    // lodash, ndarray) so the browser can load it as a module. The model and WebAssembly
+    // files come from the library's own default location.
+    var BG_REMOVAL_URL = 'https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.4.5/+esm';
+
     async function loadBackgroundRemovalLibrary() {
         if (bgRemovalLibrary) return bgRemovalLibrary;
-        if (bgRemovalLoading) {
-            // Wait for existing load to complete
-            while (bgRemovalLoading) {
-                await new Promise((resolve) => setTimeout(resolve, 100));
-            }
-            return bgRemovalLibrary;
+        if (!bgRemovalLoading) {
+            bgRemovalLoading = import(BG_REMOVAL_URL)
+                .then(function (module) {
+                    bgRemovalLibrary = module.removeBackground;
+                    return bgRemovalLibrary;
+                })
+                .finally(function () {
+                    bgRemovalLoading = null;
+                });
         }
+        return bgRemovalLoading;
+    }
 
-        bgRemovalLoading = true;
-        updateBgRemovalStatus('Loading AI model (~40MB, one-time download)...', true);
+    // The library takes a Blob, not an <img>, so redraw the photo into a PNG first.
+    // That also covers any format the browser can show (the library itself only
+    // decodes PNG, JPEG and WebP). Very large photos are scaled down to keep memory
+    // in check; 4096 px still covers an A3 sheet at 300 DPI on its short side.
+    function imageToPngBlob(src) {
+        return new Promise(function (resolve, reject) {
+            var img = new Image();
+            img.onload = function () {
+                var maxSide = 4096;
+                var k = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+                var c = document.createElement('canvas');
+                c.width = Math.max(1, Math.round(img.naturalWidth * k));
+                c.height = Math.max(1, Math.round(img.naturalHeight * k));
+                c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+                c.toBlob(function (blob) {
+                    if (blob) resolve(blob);
+                    else reject(new Error('Could not read the photo.'));
+                }, 'image/png');
+            };
+            img.onerror = function () {
+                reject(new Error('Could not read the photo.'));
+            };
+            img.src = src;
+        });
+    }
 
-        try {
-            // Import from CDN - uses ES modules
-            const module =
-                await import('https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.4.5/dist/browser.mjs');
-            bgRemovalLibrary = module.removeBackground;
-            updateBgRemovalStatus('Model loaded! Processing image...', true);
-            return bgRemovalLibrary;
-        } catch (error) {
-            console.error('Failed to load background removal library:', error);
-            updateBgRemovalStatus('Failed to load model. Check console for details.', false);
-            bgRemovalLoading = false;
-            throw error;
-        } finally {
-            bgRemovalLoading = false;
+    function bgProgress(key, current, total) {
+        if (!total) return;
+        var pct = Math.round((current / total) * 100);
+        if (key.indexOf('fetch:') === 0) {
+            updateBgRemovalStatus('Downloading the AI model (first time only)... ' + pct + '%', true);
+        } else if (key.indexOf('compute:') === 0) {
+            updateBgRemovalStatus('Removing background...', true);
         }
     }
 
-    async function removeImageBackground(imageElement) {
+    async function removeImageBackground(src) {
         try {
+            updateBgRemovalStatus('Loading the AI model...', true);
             const removeBackground = await loadBackgroundRemovalLibrary();
+            const input = await imageToPngBlob(src);
             updateBgRemovalStatus('Removing background...', true);
 
-            // Process the image
-            const blob = await removeBackground(imageElement);
-            const url = URL.createObjectURL(blob);
+            var blob;
+            try {
+                // Inference runs in a worker so the page stays responsive.
+                blob = await removeBackground(input, { progress: bgProgress });
+            } catch (workerError) {
+                // Some browsers can't start the library's worker; run it on the page instead.
+                console.warn('Background removal worker failed, retrying on the page:', workerError);
+                blob = await removeBackground(input, {
+                    progress: bgProgress,
+                    proxyToWorker: false
+                });
+            }
 
-            updateBgRemovalStatus('Background removed!', false);
-            return url;
+            updateBgRemovalStatus('Background removed', false);
+            return URL.createObjectURL(blob);
         } catch (error) {
             console.error('Background removal failed:', error);
-            updateBgRemovalStatus('Background removal failed. See console.', false);
+            updateBgRemovalStatus(
+                "Couldn't remove the background. Check your connection, reload the page and try again.",
+                false,
+                true
+            );
             throw error;
         }
     }
 
-    function updateBgRemovalStatus(message, isLoading) {
+    function updateBgRemovalStatus(message, isLoading, isError) {
         const statusDiv = $('bg-removal-status');
         const messageSpan = $('bg-removal-message');
         if (!statusDiv || !messageSpan) return;
 
         if (message) {
-            messageSpan.textContent = isLoading ? '⏳ ' + message : '✓ ' + message;
+            messageSpan.textContent = isLoading || isError ? message : '\u2713 ' + message;
+            statusDiv.style.color = isError ? 'var(--danger)' : '';
             show(statusDiv);
         } else {
             hide(statusDiv);
         }
+    }
+
+    // Swap the photo the drawing is traced from, then redraw once it has loaded.
+    function swapSourceImage(src) {
+        var sourceImg = $('source-img');
+        var hadDrawing = liveGroups().length > 0;
+        $('preview-img').src = src;
+        sourceImg.src = src;
+        return sourceImg
+            .decode()
+            .catch(function () {})
+            .then(function () {
+                setupCanvas();
+                if (readOption('opt-auto-generate')) scheduleAutoGenerate();
+                else if (hadDrawing) generate();
+            });
     }
 
     function fitCanvasToView() {
@@ -1740,32 +1799,34 @@
     // ── Background removal toggle ──
     function setupBackgroundRemoval() {
         const checkbox = $('opt-remove-bg');
-        const sourceImg = $('source-img');
 
         checkbox.addEventListener('change', async function () {
             if (!originalImageSrc) return;
+            var forImage = originalImageSrc;
 
             if (checkbox.checked) {
-                // Enable background removal
+                checkbox.disabled = true;
                 try {
-                    // Check if we already processed this image
+                    // Reuse the result if this photo was already processed
                     if (!bgRemovedImageSrc) {
-                        bgRemovedImageSrc = await removeImageBackground(sourceImg);
+                        var result = await removeImageBackground(forImage);
+                        // A new photo was loaded while this one was processing
+                        if (forImage !== originalImageSrc) {
+                            URL.revokeObjectURL(result);
+                            return;
+                        }
+                        bgRemovedImageSrc = result;
                     }
-                    // Apply background-removed version
-                    sourceImg.src = bgRemovedImageSrc;
-                    $('preview-img').src = bgRemovedImageSrc;
-                    setupCanvas(); // Redraw canvas with new image
+                    if (checkbox.checked) await swapSourceImage(bgRemovedImageSrc);
                 } catch (error) {
                     // Revert checkbox on error
-                    checkbox.checked = false;
+                    if (forImage === originalImageSrc) checkbox.checked = false;
+                } finally {
+                    checkbox.disabled = false;
                 }
             } else {
-                // Restore original image
-                sourceImg.src = originalImageSrc;
-                $('preview-img').src = originalImageSrc;
                 updateBgRemovalStatus(null, false);
-                setupCanvas(); // Redraw canvas with original
+                await swapSourceImage(originalImageSrc);
             }
         });
     }
