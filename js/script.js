@@ -2971,12 +2971,13 @@
             // swap it in while the pen width is still the untouched default.
             if (this.value === 'sketch' && !penWidthTouched && +$('opt-stroke-width').value === 0.3)
                 setControlValue('opt-stroke-width', SKETCH_PEN_MM);
-            // Color layers need more than one pen: start from four CMYK inks.
-            if (this.value === 'colors' && penCount() === 1) {
+            // Color layers always start from four CMYK inks (cyan, magenta,
+            // yellow, key), like PlotMaker, whatever pens were set before.
+            if (this.value === 'colors') {
                 $('opt-pens').value = '4';
                 setPenColors(ColorLayers.Palette.cmyk(4));
                 penSettingsChanged();
-                showNotice('Color layers use 4 pens, set to CMYK inks. Change them under Style.');
+                showNotice('Color layers start with cyan, magenta, yellow and black pens. Change them under Style.');
             }
             updateRenderModeUI();
             scheduleAutoGenerate();

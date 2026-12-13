@@ -16,7 +16,8 @@ const ColorLayers = (function () {
 
     const CHANNELS = { 1: ['k'], 2: ['m', 'k'], 3: ['c', 'm', 'y'], 4: ['c', 'm', 'y', 'k'] };
     const CHANNEL_NAMES = { c: 'Cyan', m: 'Magenta', y: 'Yellow', k: 'Black' };
-    const CMYK_INKS = { c: '#00a6d6', m: '#e6007e', y: '#f5c800', k: '#1d1d1f' };
+    // Pure process inks, as in PlotMaker: cyan, magenta, yellow and key (black).
+    const CMYK_INKS = { c: '#00ffff', m: '#ff00ff', y: '#ffff00', k: '#000000' };
 
     function hexRgb(h) {
         const m = /^#?([0-9a-f]{6})$/i.exec(String(h || '').trim());
