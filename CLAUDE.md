@@ -26,6 +26,8 @@ styles.css          — Light/dark responsive CSS (tokens in :root, dark overrid
 js/
   script.js         — Main app controller: UI wiring, presets, image loading, export
   patterns.js       — Pattern generators (pure functions returning mm polylines), pen splits
+  sketch.js         — Sketch style: loose hand-drawn strokes along the photo's flow, registered
+                      as the photo generator `sketch` in Patterns (load after patterns.js)
   LineRender.js     — Processing pipeline: contour extraction, simplification, hatching, rendering
   editor.js         — Interactive editing: select/pan/erase tools, undo/redo history
   gpu.js            — WebGL shader programs (grayscale, threshold, Sobel, blur) with CPU fallback
@@ -43,6 +45,7 @@ All JS modules use the IIFE (Immediately Invoked Function Expression) pattern:
 - `Editor` is exposed as `const Editor = (function() { ... })()`
 - `GPUProcessor` is exposed as `const GPUProcessor = (function() { ... })()`
 - `Patterns` is exposed as `const Patterns = (function() { ... })()`
+- `Sketch` is exposed as `const Sketch = (function() { ... })()` and adds itself to `Patterns.GENERATORS`
 
 Global dependencies available at runtime: `paper` (Paper.js), `cv` (OpenCV), `simplify` (Simplify.js).
 

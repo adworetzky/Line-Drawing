@@ -1,8 +1,10 @@
 # Line Drawing Studio
 
-A browser-based tool for pen plotter drawings. It turns photographs into line drawings (contours, single-line squiggles and spirals, stippling, hatching) and also generates patterns from scratch: flow fields, ridgelines, moiré rings, harmonographs, Truchet tiles and single-stroke lettering. Sizes are in millimeters, drawings can be split across up to three pens, and everything runs client-side with no server required.
+A browser-based tool for pen plotter drawings. It turns photographs into line drawings (contours, loose hand-drawn sketches, single-line squiggles and spirals, stippling, hatching) and also generates patterns from scratch: flow fields, ridgelines, moiré rings, harmonographs, Truchet tiles and single-stroke lettering. Sizes are in millimeters, drawings can be split across up to three pens, and everything runs client-side with no server required.
 
 Plotter studio, which used to be a separate tool, now lives here as Pattern mode.
+
+**Sketch** (Photo mode > Render mode) draws the photo the way an artist sketches it rather than tracing its edges: long, loose gesture lines that follow the direction the shapes flow, firmer accents on the strongest small edges, and patches of hatching in the darks. Strokes overshoot their ends, repeat with a little drift and sometimes break, so the result reads as drawn by hand. Controls: Looseness, Stroke length, Passes, Detail, Hatching, and Reshuffle for a fresh take. With 2 or 3 pens and "By layer", gesture, accents and shading each get their own pen.
 
 **Fully responsive** — works on desktop, tablet, and mobile.
 

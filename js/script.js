@@ -23,8 +23,10 @@
     const PATTERN_KEY = 'ld-pattern';
     // Pattern settings: the chosen generator, each generator's own values, and the seed.
     let pattern = { gen: 'flow', params: {}, seed: 4127 };
-    // Squiggle and spiral settings in Photo mode.
+    // Settings for the photo generators (squiggle, spiral, sketch) in Photo mode.
     let waveParams = {};
+    // Seed for Sketch; Reshuffle picks a new one for a fresh take on the same photo.
+    let sketchSeed = 1;
     const PAPER_COLORS = {
         white: '#ffffff',
         paper: '#ffffff',
@@ -42,6 +44,12 @@
     // ── Presets ──
     const PRESETS = {
         sketch: {
+            'opt-render-mode': 'sketch',
+            'opt-stroke-width': 0.25,
+            'opt-weight-var': 0
+        },
+        soft: {
+            'opt-render-mode': 'lines',
             'opt-levels': 4,
             'opt-thresh-low': 30,
             'opt-thresh-high': 160,
@@ -55,6 +63,7 @@
             'opt-weight-var': 0.4
         },
         technical: {
+            'opt-render-mode': 'lines',
             'opt-levels': 10,
             'opt-thresh-low': 15,
             'opt-thresh-high': 200,
@@ -68,6 +77,7 @@
             'opt-weight-var': 0
         },
         hatched: {
+            'opt-render-mode': 'lines',
             'opt-levels': 3,
             'opt-thresh-low': 30,
             'opt-thresh-high': 150,
@@ -85,6 +95,7 @@
             'opt-weight-var': 0
         },
         minimal: {
+            'opt-render-mode': 'lines',
             'opt-levels': 2,
             'opt-thresh-low': 40,
             'opt-thresh-high': 120,
@@ -98,6 +109,7 @@
             'opt-weight-var': 0
         },
         bold: {
+            'opt-render-mode': 'lines',
             'opt-levels': 8,
             'opt-thresh-low': 10,
             'opt-thresh-high': 220,
@@ -116,6 +128,11 @@
     const $ = (id) => document.getElementById(id);
 
     // ── Helpers ──
+    // Photo-driven generators from patterns.js / sketch.js (squiggle, spiral, sketch).
+    function isPhotoGen(renderMode) {
+        var g = Patterns.GENERATORS[renderMode];
+        return !!(g && g.img);
+    }
     function show(el) {
         if (el) el.style.display = '';
     }
@@ -679,8 +696,8 @@
             options.distribution = readOption('opt-dot-distribution');
             // Stippling sizes its dots for 96 DPI and scales them itself.
             options.strokeWidth = (strokePx * 96) / dim.dpi;
-        } else if (renderMode === 'squiggle' || renderMode === 'spiral') {
-            // One-line drawings from Plotter studio; no extra options here.
+        } else if (isPhotoGen(renderMode)) {
+            // Squiggle, spiral and sketch take their settings from waveParams.
         } else if (renderMode === 'blind-contour') {
             // Blind contour now uses same parameters as lines mode
             options.levels = readOption('opt-levels');
@@ -713,7 +730,7 @@
         try {
             if (renderMode === 'stippling') {
                 renderPromise = LineRender.renderStippling(options);
-            } else if (renderMode === 'squiggle' || renderMode === 'spiral') {
+            } else if (isPhotoGen(renderMode)) {
                 renderPromise = renderWave(renderMode);
             } else {
                 // Contour tracing needs OpenCV, which is only fetched once a photo is used.
@@ -870,9 +887,10 @@
                 };
                 if (box.w < 1 || box.h < 1) throw new Error('The photo is outside the margin');
                 var dark = makeDarkFn($('c-input'), dim.dpi, contentRect);
-                var res = Patterns.generate(kind, waveParams[kind], 1, box, dark);
-                var name = Patterns.GENERATORS[kind].name;
-                resolve(drawPolylines(res.lines, box, 1, name, t0));
+                var seed = Patterns.GENERATORS[kind].seeded ? sketchSeed : 1;
+                var res = Patterns.generate(kind, waveParams[kind], seed, box, dark);
+                var gen = Patterns.GENERATORS[kind];
+                resolve(drawPolylines(res.lines, box, seed, gen.name, t0, gen.layers));
             } catch (e) {
                 reject(e);
             }
@@ -883,7 +901,7 @@
      * Put polylines (in mm) on the canvas, one group per pen, each pen's lines in
      * plotting order. Returns a result like LineRender's.
      */
-    function drawPolylines(lines, box, seed, name, t0) {
+    function drawPolylines(lines, box, seed, name, t0, layerNames) {
         var dim = canvasDim;
         var k = dim.dpi / 25.4;
         var pens = penCount();
@@ -906,7 +924,7 @@
                     insert: false
                 });
                 path.data.layer = l.pen || 0;
-                path.data.layerName = name;
+                path.data.layerName = (layerNames && layerNames[l.pen || 0]) || name;
                 g.addChild(path);
                 paths++;
                 points += l.length;
@@ -1282,8 +1300,13 @@
             generatePattern();
         });
 
-        // Squiggle and spiral settings in Photo mode.
+        // Squiggle, spiral and sketch settings in Photo mode.
         var wave = $('wave-options');
+        wave.addEventListener('click', function (e) {
+            if (!e.target.closest('#btn-sketch-reshuffle')) return;
+            sketchSeed = 1 + Math.floor(Math.random() * 99998);
+            if (imageLoaded) generate();
+        });
         wave.addEventListener('input', function (e) {
             var kind = readOption('opt-render-mode');
             if (waveParams[kind] && readParamChange(e, waveParams[kind])) scheduleAutoGenerate();
@@ -2420,7 +2443,7 @@
         if (mode !== 'photo') return;
         var renderMode = readOption('opt-render-mode');
         var traced = renderMode === 'lines' || renderMode === 'blind-contour';
-        var wave = renderMode === 'squiggle' || renderMode === 'spiral';
+        var wave = isPhotoGen(renderMode);
         if (renderMode === 'stippling') show($('stippling-options'));
         else hide($('stippling-options'));
         if (traced) show($('contour-options'));
@@ -2432,6 +2455,12 @@
         var waveBox = $('wave-options');
         if (wave) {
             buildParamControls(waveBox, renderMode, waveParams[renderMode]);
+            if (Patterns.GENERATORS[renderMode].seeded) {
+                waveBox.insertAdjacentHTML(
+                    'beforeend',
+                    '<button id="btn-sketch-reshuffle" class="ld-btn" type="button">Reshuffle</button>'
+                );
+            }
             show(waveBox);
         } else {
             hide(waveBox);
