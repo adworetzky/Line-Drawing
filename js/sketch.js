@@ -281,7 +281,7 @@ const Sketch = (function () {
 
     // ── Main ──
 
-    function draw(P, b, r, N, D) {
+    function drawFlow(P, b, r, N, D, shadeOnly) {
         const loose = clamp(P.loose, 0, 1);
         const detail = clamp(P.detail, 0, 1);
         const hatchAmt = clamp(P.hatch, 0, 1);
@@ -475,7 +475,7 @@ const Sketch = (function () {
         const len = P.len;
 
         // Gesture: the big shapes, long and loose.
-        contourPass(
+        if (!shadeOnly) contourPass(
             {
                 E: coarse.E,
                 tSeed: 0.62 - 0.32 * detail,
@@ -495,7 +495,7 @@ const Sketch = (function () {
         );
 
         // Accents: firmer, shorter lines on the strongest small edges (eyes, mouth, folds).
-        contourPass(
+        if (!shadeOnly) contourPass(
             {
                 E: fine.E,
                 tSeed: 0.66 - 0.4 * detail,
@@ -616,18 +616,837 @@ const Sketch = (function () {
         return lines;
     }
 
+    // ── Drawn from a line-art map (the in-browser model's output) ──
+    //
+    // The model decides which lines a person would draw. From its ink map we:
+    //   1. keep the inked pixels (hysteresis, so faint lines survive only if they touch
+    //      strong ones), fill pinholes and thin them to one-pixel centre lines;
+    //   2. trace the centre lines into segments, prune spurs and rejoin segments that
+    //      continue each other, so a line runs on through junctions and small breaks;
+    //   3. judge each stroke (length, darkness, weight, lines already drawn alongside it) and keep the
+    //      ones that carry the drawing;
+    //   4. redraw each in a human hand: simplified, wobbling, overshooting at its ends and
+    //      corners, heavy lines gone over twice.
+
+    const N8X = [0, 1, 1, 1, 0, -1, -1, -1];
+    const N8Y = [-1, -1, 0, 1, 1, 1, 0, -1];
+
+    /** Inked pixels: above hi, or above lo and connected to one above hi. */
+    function hysteresis(I, w, h, lo, hi) {
+        const M = new Uint8Array(w * h);
+        const st = [];
+        for (let k = 0; k < I.length; k++) {
+            if (I[k] >= hi) {
+                M[k] = 1;
+                st.push(k);
+            }
+        }
+        while (st.length) {
+            const k = st.pop();
+            const x = k % w;
+            const y = (k / w) | 0;
+            for (let d = 0; d < 8; d++) {
+                const X = x + N8X[d];
+                const Y = y + N8Y[d];
+                if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
+                const q = X + Y * w;
+                if (!M[q] && I[q] >= lo) {
+                    M[q] = 1;
+                    st.push(q);
+                }
+            }
+        }
+        return M;
+    }
+
+    /** Fill holes in the mask smaller than maxArea pixels (they thin into tiny loops). */
+    function fillHoles(M, w, h, maxArea) {
+        const seen = new Uint8Array(w * h);
+        const comp = [];
+        for (let k0 = 0; k0 < M.length; k0++) {
+            if (M[k0] || seen[k0]) continue;
+            comp.length = 0;
+            let border = false;
+            const st = [k0];
+            seen[k0] = 1;
+            while (st.length) {
+                const k = st.pop();
+                comp.push(k);
+                const x = k % w;
+                const y = (k / w) | 0;
+                if (x === 0 || y === 0 || x === w - 1 || y === h - 1) border = true;
+                if (x > 0 && !M[k - 1] && !seen[k - 1]) (seen[k - 1] = 1), st.push(k - 1);
+                if (x < w - 1 && !M[k + 1] && !seen[k + 1]) (seen[k + 1] = 1), st.push(k + 1);
+                if (y > 0 && !M[k - w] && !seen[k - w]) (seen[k - w] = 1), st.push(k - w);
+                if (y < h - 1 && !M[k + w] && !seen[k + w]) (seen[k + w] = 1), st.push(k + w);
+            }
+            if (!border && comp.length <= maxArea) for (const k of comp) M[k] = 1;
+        }
+    }
+
+    /** Chamfer distance (in pixels) from each inked pixel to the nearest blank one. */
+    function distanceIn(M, w, h) {
+        const D = new Float32Array(w * h);
+        const INF = 1e9;
+        for (let k = 0; k < M.length; k++) D[k] = M[k] ? INF : 0;
+        const a = 1;
+        const c = 1.4142;
+        for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+                const k = x + y * w;
+                if (!D[k]) continue;
+                let v = D[k];
+                if (x > 0) v = Math.min(v, D[k - 1] + a);
+                if (y > 0) {
+                    v = Math.min(v, D[k - w] + a);
+                    if (x > 0) v = Math.min(v, D[k - w - 1] + c);
+                    if (x < w - 1) v = Math.min(v, D[k - w + 1] + c);
+                }
+                if (x === 0 || y === 0 || x === w - 1) v = Math.min(v, 1);
+                D[k] = v;
+            }
+        }
+        for (let y = h - 1; y >= 0; y--) {
+            for (let x = w - 1; x >= 0; x--) {
+                const k = x + y * w;
+                if (!D[k]) continue;
+                let v = D[k];
+                if (x < w - 1) v = Math.min(v, D[k + 1] + a);
+                if (y < h - 1) {
+                    v = Math.min(v, D[k + w] + a);
+                    if (x < w - 1) v = Math.min(v, D[k + w + 1] + c);
+                    if (x > 0) v = Math.min(v, D[k + w - 1] + c);
+                }
+                if (y === h - 1) v = Math.min(v, 1);
+                D[k] = v;
+            }
+        }
+        return D;
+    }
+
+    /** Zhang-Suen thinning, in place, to one-pixel centre lines. */
+    function thin(M, w, h) {
+        const del = [];
+        const P = new Array(9);
+        let changed = true;
+        let iter = 0;
+        while (changed && iter++ < 60) {
+            changed = false;
+            for (let pass = 0; pass < 2; pass++) {
+                del.length = 0;
+                for (let y = 1; y < h - 1; y++) {
+                    for (let x = 1; x < w - 1; x++) {
+                        const k = x + y * w;
+                        if (!M[k]) continue;
+                        // P2..P9 clockwise from north.
+                        P[1] = M[k - w];
+                        P[2] = M[k - w + 1];
+                        P[3] = M[k + 1];
+                        P[4] = M[k + w + 1];
+                        P[5] = M[k + w];
+                        P[6] = M[k + w - 1];
+                        P[7] = M[k - 1];
+                        P[8] = M[k - w - 1];
+                        let B = 0;
+                        for (let i = 1; i <= 8; i++) B += P[i];
+                        if (B < 2 || B > 6) continue;
+                        let A = 0;
+                        for (let i = 1; i <= 8; i++) if (!P[i] && P[i === 8 ? 1 : i + 1]) A++;
+                        if (A !== 1) continue;
+                        if (pass === 0) {
+                            if (P[1] && P[3] && P[5]) continue;
+                            if (P[3] && P[5] && P[7]) continue;
+                        } else {
+                            if (P[1] && P[3] && P[7]) continue;
+                            if (P[1] && P[5] && P[7]) continue;
+                        }
+                        del.push(k);
+                    }
+                }
+                if (del.length) changed = true;
+                for (const k of del) M[k] = 0;
+            }
+        }
+        // Clear the frame row/column, which thinning never touches.
+        for (let x = 0; x < w; x++) M[x] = M[x + (h - 1) * w] = 0;
+        for (let y = 0; y < h; y++) M[y * w] = M[w - 1 + y * w] = 0;
+    }
+
+    /** Neighbour count of a skeleton pixel. */
+    function degree(S, w, k) {
+        return (
+            S[k - w - 1] + S[k - w] + S[k - w + 1] + S[k - 1] + S[k + 1] + S[k + w - 1] + S[k + w] + S[k + w + 1]
+        );
+    }
+
+    /**
+     * Trace a one-pixel skeleton into segments between end and junction pixels.
+     * Junction pixels may be shared by several segments; every other pixel is used once.
+     */
+    function traceSkeleton(S, w, h) {
+        const node = new Uint8Array(w * h); // 1 end, 2 junction
+        for (let y = 1; y < h - 1; y++) {
+            for (let x = 1; x < w - 1; x++) {
+                const k = x + y * w;
+                if (!S[k]) continue;
+                const d = degree(S, w, k);
+                if (d <= 1) node[k] = 1;
+                else if (d >= 3) {
+                    // Count separate neighbour runs: a staircase corner has 3 neighbours
+                    // but only 2 runs, and is not a real junction.
+                    let runs = 0;
+                    for (let i = 0; i < 8; i++) {
+                        const a = S[x + N8X[i] + (y + N8Y[i]) * w];
+                        const b2 = S[x + N8X[(i + 1) % 8] + (y + N8Y[(i + 1) % 8]) * w];
+                        if (!a && b2) runs++;
+                    }
+                    if (runs >= 3 || d >= 5) node[k] = 2;
+                }
+            }
+        }
+        const used = new Uint8Array(w * h);
+        const segs = [];
+        function walk(start, first) {
+            const pts = [start, first];
+            let prev = start;
+            let cur = first;
+            used[first] = node[first] === 2 ? used[first] : 1;
+            while (!node[cur]) {
+                const x = cur % w;
+                const y = (cur / w) | 0;
+                let next = -1;
+                // Prefer edge neighbours over diagonal ones, so staircases are walked in order.
+                for (let pass = 0; pass < 2 && next < 0; pass++) {
+                    for (let d = pass; d < 8; d += 2) {
+                        const q = x + N8X[d] + (y + N8Y[d]) * w;
+                        if (!S[q] || q === prev) continue;
+                        if (node[q] === 2 && q !== start) {
+                            next = q;
+                            break;
+                        }
+                        if (used[q] || node[q] === 2) continue;
+                        next = q;
+                        break;
+                    }
+                }
+                if (next < 0) break;
+                if (node[next] !== 2) used[next] = 1;
+                pts.push(next);
+                prev = cur;
+                cur = next;
+                if (cur === start) break;
+            }
+            return pts;
+        }
+        for (let k = 0; k < S.length; k++) {
+            if (!node[k] || (node[k] === 1 && used[k])) continue;
+            const x = k % w;
+            const y = (k / w) | 0;
+            if (node[k] === 1) used[k] = 1;
+            for (let d = 0; d < 8; d++) {
+                const q = x + N8X[d] + (y + N8Y[d]) * w;
+                if (!S[q] || used[q]) continue;
+                if (node[q] === 2 && node[k] === 2) continue; // inside a junction cluster
+                const seg = walk(k, q);
+                if (seg.length >= 2) segs.push(seg);
+            }
+        }
+        // Closed loops with no end or junction.
+        for (let k = 0; k < S.length; k++) {
+            if (!S[k] || used[k] || node[k]) continue;
+            used[k] = 1;
+            const x = k % w;
+            const y = (k / w) | 0;
+            for (let d = 0; d < 8; d++) {
+                const q = x + N8X[d] + (y + N8Y[d]) * w;
+                if (S[q] && !used[q]) {
+                    const seg = walk(k, q);
+                    seg.push(k);
+                    if (seg.length > 3) segs.push(seg);
+                    break;
+                }
+            }
+        }
+        return segs.map(function (seg) {
+            const pts = seg.map((k) => [k % w, (k / w) | 0]);
+            pts.startNode = node[seg[0]];
+            pts.endNode = node[seg[seg.length - 1]];
+            return pts;
+        });
+    }
+
+    /** Unit direction leaving a polyline at one end, read over `span` points. */
+    function endDir(p, atEnd, span) {
+        const n = p.length;
+        const m = Math.min(n - 1, span);
+        const a = atEnd ? p[n - 1] : p[0];
+        const b = atEnd ? p[n - 1 - m] : p[m];
+        const dx = a[0] - b[0];
+        const dy = a[1] - b[1];
+        const l = Math.hypot(dx, dy) || 1;
+        return [dx / l, dy / l];
+    }
+
+    /**
+     * Join segments that continue each other, at a junction (ends touching) or across a
+     * small break, so strokes run on as a hand would draw them.
+     */
+    function joinSegments(segs, bridgePx) {
+        const ends = [];
+        segs.forEach(function (p, i) {
+            ends.push({ s: i, e: 0, p: p[0], d: endDir(p, false, 6) });
+            ends.push({ s: i, e: 1, p: p[p.length - 1], d: endDir(p, true, 6) });
+        });
+        // Bucket ends on a grid for neighbour lookups.
+        const cs = Math.max(4, bridgePx);
+        const grid = new Map();
+        ends.forEach(function (E, i) {
+            const key = Math.floor(E.p[0] / cs) + ',' + Math.floor(E.p[1] / cs);
+            if (!grid.has(key)) grid.set(key, []);
+            grid.get(key).push(i);
+        });
+        const pairs = [];
+        ends.forEach(function (A, i) {
+            const gx = Math.floor(A.p[0] / cs);
+            const gy = Math.floor(A.p[1] / cs);
+            for (let j2 = -1; j2 <= 1; j2++) {
+                for (let i2 = -1; i2 <= 1; i2++) {
+                    const list = grid.get(gx + i2 + ',' + (gy + j2));
+                    if (!list) continue;
+                    for (const j of list) {
+                        if (j <= i) continue;
+                        const B = ends[j];
+                        if (B.s === A.s && segs[A.s].length < 12) continue;
+                        const dx = B.p[0] - A.p[0];
+                        const dy = B.p[1] - A.p[1];
+                        const dist = Math.hypot(dx, dy);
+                        if (dist > bridgePx) continue;
+                        // Continuing means the two ends point at each other.
+                        const cont = -(A.d[0] * B.d[0] + A.d[1] * B.d[1]);
+                        const touching = dist <= 2.9;
+                        if (cont < (touching ? 0.5 : 0.82)) continue;
+                        if (!touching) {
+                            // The gap itself must lie along the line.
+                            const along = (A.d[0] * dx + A.d[1] * dy) / (dist || 1);
+                            if (along < 0.75) continue;
+                        }
+                        pairs.push({ i: i, j: j, cost: 1 - cont + (touching ? 0 : 0.25 + (0.5 * dist) / bridgePx) });
+                    }
+                }
+            }
+        });
+        pairs.sort((a, c) => a.cost - c.cost);
+        const link = new Int32Array(ends.length).fill(-1);
+        // Union-find over segments, so a chain never links back into itself.
+        const parent = segs.map((_, i) => i);
+        const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+        for (const pr of pairs) {
+            if (link[pr.i] >= 0 || link[pr.j] >= 0) continue;
+            const a = find(ends[pr.i].s);
+            const c = find(ends[pr.j].s);
+            if (a === c) continue;
+            parent[a] = c;
+            link[pr.i] = pr.j;
+            link[pr.j] = pr.i;
+        }
+        // Walk chains from segments with a free end.
+        const done = new Uint8Array(segs.length);
+        const out = [];
+        function chainFrom(s, enterEnd) {
+            const pts = [];
+            let seg = s;
+            let entry = enterEnd;
+            while (seg >= 0 && !done[seg]) {
+                done[seg] = 1;
+                const p = segs[seg];
+                const ordered = entry === 0 ? p : p.slice().reverse();
+                for (let i = pts.length ? 1 : 0; i < ordered.length; i++) pts.push(ordered[i]);
+                const exitEnd = 1 - entry;
+                const other = link[seg * 2 + exitEnd];
+                if (other < 0) break;
+                seg = ends[other].s;
+                entry = ends[other].e;
+            }
+            return pts;
+        }
+        for (let s = 0; s < segs.length; s++) {
+            if (done[s]) continue;
+            if (link[s * 2] < 0) out.push(chainFrom(s, 0));
+            else if (link[s * 2 + 1] < 0) out.push(chainFrom(s, 1));
+        }
+        for (let s = 0; s < segs.length; s++) if (!done[s]) out.push(chainFrom(s, 0));
+        return out;
+    }
+
+    /** Smooth with Chaikin cuts, leaving sharp corners sharp. */
+    function chaikin(p, iters, cornerCos) {
+        for (let it = 0; it < iters; it++) {
+            if (p.length < 3) return p;
+            const out = [p[0]];
+            for (let i = 1; i < p.length - 1; i++) {
+                const a = p[i - 1];
+                const b2 = p[i];
+                const c = p[i + 1];
+                const ux = b2[0] - a[0];
+                const uy = b2[1] - a[1];
+                const vx = c[0] - b2[0];
+                const vy = c[1] - b2[1];
+                const cos = (ux * vx + uy * vy) / ((Math.hypot(ux, uy) * Math.hypot(vx, vy)) || 1);
+                if (cos < cornerCos) {
+                    out.push(b2);
+                    continue;
+                }
+                out.push([0.75 * b2[0] + 0.25 * a[0], 0.75 * b2[1] + 0.25 * a[1]]);
+                out.push([0.75 * b2[0] + 0.25 * c[0], 0.75 * b2[1] + 0.25 * c[1]]);
+            }
+            out.push(p[p.length - 1]);
+            p = out;
+        }
+        return p;
+    }
+
+    /** Points about every `step` mm along a polyline. */
+    function resample(p, step) {
+        if (p.length < 2) return p.slice();
+        const out = [p[0]];
+        let carry = 0;
+        for (let i = 1; i < p.length; i++) {
+            const a = p[i - 1];
+            const c = p[i];
+            const L = Math.hypot(c[0] - a[0], c[1] - a[1]);
+            let t = step - carry;
+            while (t <= L) {
+                out.push([a[0] + ((c[0] - a[0]) * t) / L, a[1] + ((c[1] - a[1]) * t) / L]);
+                t += step;
+            }
+            carry = L - (t - step);
+        }
+        const last = p[p.length - 1];
+        const e = out[out.length - 1];
+        if (Math.hypot(last[0] - e[0], last[1] - e[1]) > step * 0.3) out.push(last);
+        return out;
+    }
+
+    /** Split a polyline at its sharp corners. Returns pieces and the indices cut at. */
+    function splitCorners(p, cornerCos, minGap) {
+        const pieces = [];
+        let startI = 0;
+        for (let i = 1; i < p.length - 1; i++) {
+            const a = p[Math.max(0, i - 2)];
+            const b2 = p[i];
+            const c = p[Math.min(p.length - 1, i + 2)];
+            const ux = b2[0] - a[0];
+            const uy = b2[1] - a[1];
+            const vx = c[0] - b2[0];
+            const vy = c[1] - b2[1];
+            const cos = (ux * vx + uy * vy) / ((Math.hypot(ux, uy) * Math.hypot(vx, vy)) || 1);
+            if (cos < cornerCos && i - startI >= minGap && p.length - 1 - i >= minGap) {
+                pieces.push(p.slice(startI, i + 1));
+                startI = i;
+                i += minGap - 1;
+            }
+        }
+        pieces.push(p.slice(startI));
+        return pieces;
+    }
+
+    /**
+     * Redraw one stroke (mm points) by hand. Adds the pieces to `out` on `pen`.
+     * o: { wob, tremor, over, cornerSplit, gaps, passes, heavy, drift }
+     */
+    function handDraw(p, o, r, N, out, pen) {
+        // Corners: an artist often lifts the pen and starts the next edge across the
+        // last, leaving a small crossing.
+        const pieces = r() < o.cornerSplit ? splitCorners(p, 0.35, 3) : [p];
+        pieces.forEach(function (q) {
+            let s = resample(q, 0.5);
+            if (s.length < 2) return;
+            const L0 = polyLen(s);
+            const ov = o.over * Math.min(1, L0 / 10);
+            if (pieces.length > 1 || r() < 0.55) s = overshoot(s, ov * (0.15 + 0.7 * r()), (r() - 0.5) * 0.3, true);
+            if (pieces.length > 1 || r() < 0.7) s = overshoot(s, ov * (0.3 + 0.8 * r()), (r() - 0.5) * 0.4, false);
+            const passes = o.passes + (o.heavy ? 1 : 0);
+            for (let k = 0; k < passes; k++) {
+                const extra = k > 0;
+                const heavyPass = o.heavy && k === passes - 1 && k > 0;
+                const drift = extra ? (heavyPass ? o.heavyGap : o.drift) : 0;
+                wobblePass(s, o, r, N, out, pen, k, drift, extra);
+            }
+        });
+    }
+
+    function wobblePass(s, o, r, N, out, pen, k, drift, extra) {
+        const n = s.length;
+        const cum = new Float32Array(n);
+        for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + Math.hypot(s[i][0] - s[i - 1][0], s[i][1] - s[i - 1][1]);
+        const L = cum[n - 1];
+        const z = r() * 500;
+        const side = r() < 0.5 ? -1 : 1;
+        const t0 = extra ? r() * 0.18 * L : 0;
+        const t1 = extra ? L * (0.8 + 0.2 * r()) : L;
+        const freq = 1 / (9 + 14 * r());
+        const gapAt = L > 18 && r() < o.gaps ? t0 + (t1 - t0) * (0.25 + 0.5 * r()) : -1;
+        const gapLen = 0.5 + 1.2 * r();
+        let cur = [];
+        const flush = () => {
+            if (cur.length > 1) {
+                cur.pen = pen;
+                out.push(cur);
+            }
+            cur = [];
+        };
+        for (let i = 0; i < n; i++) {
+            if (cum[i] < t0 || cum[i] > t1) continue;
+            if (gapAt >= 0 && cum[i] > gapAt && cum[i] < gapAt + gapLen) {
+                flush();
+                continue;
+            }
+            const a = s[Math.max(0, i - 1)];
+            const c = s[Math.min(n - 1, i + 1)];
+            const l = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1;
+            const nx = -(c[1] - a[1]) / l;
+            const ny = (c[0] - a[0]) / l;
+            // Drift grows away from where the pass starts, as a hand loses the line.
+            const grow = Math.min(1, 0.35 + (cum[i] - t0) / 12);
+            const off =
+                side * drift * (0.6 + 0.4 * N(cum[i] * 0.05, z, 7.1)) * grow +
+                o.wob * N(cum[i] * freq, z, k * 3.3 + pen) * 1.5 +
+                o.tremor * N(cum[i] * 0.9, z + 31, 9.7);
+            cur.push([s[i][0] + nx * off, s[i][1] + ny * off]);
+        }
+        flush();
+    }
+
+    /**
+     * Strokes from an ink map: ink = { w, h, data: Float32Array 0..1 darkness, soft }.
+     * Returns { strokes: [{ px (pixels), pts (mm), len, ink, width }], pxMm, w, h }.
+     */
+    function inkStrokes(ink, b) {
+        const w = ink.w;
+        const h = ink.h;
+        const I = ink.data;
+        const pxMm = b.w / w;
+        const M = hysteresis(I, w, h, ink.soft ? 0.28 : 0.3, ink.soft ? 0.5 : 0.55);
+        fillHoles(M, w, h, 14);
+        const DT = distanceIn(M, w, h);
+        // Solid patches (a dark window, a black jacket) would thin to a scribble down
+        // their middle; an artist outlines them. Hollow out pixels far inside a patch, so
+        // thinning leaves a loop around it.
+        const inside = [];
+        for (let k = 0; k < M.length; k += 3) if (M[k]) inside.push(DT[k]);
+        const half = inside.length ? percentile(Float32Array.from(inside), 0.5) : 1.5;
+        const solid = Math.max(2.5, 2.2 * half);
+        for (let k = 0; k < M.length; k++) if (DT[k] > solid) M[k] = 0;
+        thin(M, w, h);
+        let segs = traceSkeleton(M, w, h);
+        // Prune spurs: short twigs hanging off a junction.
+        const spur = 5;
+        segs = segs.filter(function (p) {
+            const free = p.startNode === 1 || p.endNode === 1;
+            const junc = p.startNode === 2 || p.endNode === 2;
+            return !(free && junc && p.length <= spur);
+        });
+        const chains = joinSegments(segs, 7);
+        let skelCount = 0;
+        for (const c of chains) skelCount += c.length;
+        const strokes = [];
+        for (const c of chains) {
+            if (c.length < 3) continue;
+            let sInk = 0;
+            let sW = 0;
+            for (const q of c) {
+                const k = q[0] + q[1] * w;
+                sInk += I[k];
+                sW += 2 * Math.min(DT[k], solid);
+            }
+            const n = c.length;
+            // Pixel centres to mm.
+            const pts = c.map((q) => [b.x + (q[0] + 0.5) * pxMm, b.y + (q[1] + 0.5) * pxMm]);
+            strokes.push({
+                px: c,
+                pts: pts,
+                len: polyLen(pts),
+                ink: sInk / n,
+                width: (sW / n) * pxMm
+            });
+        }
+        return { strokes: strokes, pxMm: pxMm, skel: skelCount, w: w, h: h };
+    }
+
+    /** Direction bin (0..7 over half a turn) at each point of a pixel polyline. */
+    function orientations(p) {
+        const n = p.length;
+        const o = new Float32Array(n);
+        for (let i = 0; i < n; i++) {
+            const a = p[Math.max(0, i - 3)];
+            const c = p[Math.min(n - 1, i + 3)];
+            let t = Math.atan2(c[1] - a[1], c[0] - a[0]);
+            if (t < 0) t += Math.PI;
+            o[i] = ((t / Math.PI) * 8) % 8;
+        }
+        return o;
+    }
+
+    /**
+     * Density of drawn lines by direction, on a half-resolution grid. read() gives the
+     * average number of already drawn lines running alongside a stroke (within about
+     * 2 sigma), stamp() adds a stroke.
+     */
+    function coverMaps(w, h, sigma) {
+        const f = 2;
+        const gw = Math.ceil(w / f);
+        const gh = Math.ceil(h / f);
+        const sg = sigma / f;
+        const R = Math.ceil(2.2 * sg);
+        const K = [];
+        for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) K.push([x, y, Math.exp(-(x * x + y * y) / (2 * sg * sg))]);
+        // A straight line stamped point by point peaks at sqrt(2 pi) sg per grid step.
+        const unit = Math.sqrt(2 * Math.PI) * sg;
+        const maps = [];
+        for (let i = 0; i < 8; i++) maps.push(new Float32Array(gw * gh));
+        return {
+            read: function (p, ori) {
+                let sum = 0;
+                let n = 0;
+                for (let i = 0; i < p.length; i += 2) {
+                    const x = Math.min(gw - 1, (p[i][0] / f) | 0);
+                    const y = Math.min(gh - 1, (p[i][1] / f) | 0);
+                    const bin = Math.round(ori[i]) % 8;
+                    sum += maps[bin][x + y * gw];
+                    n++;
+                }
+                return n ? sum / n / unit : 0;
+            },
+            stamp: function (p, ori) {
+                // Pixel steps are 1 px = 1/f grid steps.
+                for (let i = 0; i < p.length; i++) {
+                    const cx = p[i][0] / f;
+                    const cy = p[i][1] / f;
+                    const o = ori[i];
+                    const b0 = Math.floor(o) % 8;
+                    const b1 = (b0 + 1) % 8;
+                    const t = o - Math.floor(o);
+                    // Spread into the neighbouring bins too, so near-parallel lines count.
+                    const wts = [
+                        [(b0 + 7) % 8, 0.5 * (1 - t)],
+                        [b0, 1],
+                        [b1, 1],
+                        [(b1 + 1) % 8, 0.5 * t]
+                    ];
+                    const ix = Math.round(cx);
+                    const iy = Math.round(cy);
+                    for (const k of K) {
+                        const X = ix + k[0];
+                        const Y = iy + k[1];
+                        if (X < 0 || Y < 0 || X >= gw || Y >= gh) continue;
+                        const q = X + Y * gw;
+                        const v = (k[2] / f) * 1;
+                        for (const wb of wts) maps[wb[0]][q] += v * (wb[0] === b0 ? 1 - t : wb[0] === b1 ? t : wb[1]);
+                    }
+                }
+            }
+        };
+    }
+
+    /** Moving-average smoothing of a traced pixel line (removes the stair steps). */
+    function unstair(p, iters) {
+        const n = p.length;
+        if (n < 5) return p;
+        const closed = Math.hypot(p[0][0] - p[n - 1][0], p[0][1] - p[n - 1][1]) < 1e-6;
+        let a = p;
+        for (let it = 0; it < iters; it++) {
+            const out = new Array(n);
+            for (let i = 0; i < n; i++) {
+                if (!closed && (i < 2 || i > n - 3)) {
+                    out[i] = a[i];
+                    continue;
+                }
+                let sx = 0;
+                let sy = 0;
+                for (let j = -2; j <= 2; j++) {
+                    const q = a[closed ? (i + j + n - 1) % (n - 1) : i + j];
+                    sx += q[0];
+                    sy += q[1];
+                }
+                out[i] = [sx / 5, sy / 5];
+            }
+            if (closed) out[n - 1] = out[0];
+            a = out;
+        }
+        return a;
+    }
+
+    /** A stroke that is nearly straight is drawn straight, as a hand would rule it. */
+    function straighten(p, frac) {
+        const n = p.length;
+        if (n < 3) return p;
+        const a = p[0];
+        const c = p[n - 1];
+        const L = Math.hypot(c[0] - a[0], c[1] - a[1]);
+        if (L < 6) return p;
+        let dev = 0;
+        for (const q of p) {
+            const d = Math.abs((c[0] - a[0]) * (a[1] - q[1]) - (a[0] - q[0]) * (c[1] - a[1])) / L;
+            if (d > dev) dev = d;
+        }
+        if (dev > L * frac) return p;
+        return [a, c];
+    }
+
+    function drawInk(P, b, r, N, D) {
+        const ink = P._ink;
+        const loose = clamp(P.loose, 0, 1);
+        const simple = clamp(P.simple, 0, 1);
+        const focus = clamp(P.focus, 0, 1);
+        const weight = clamp(P.weight, 0, 1);
+        const diag = Math.hypot(b.w, b.h);
+        const lines = [];
+        const res = inkStrokes(ink, b);
+        let strokes = res.strokes;
+        if (!strokes.length) {
+            lines.note = 'No lines found. Try less Simplicity or a photo with more contrast.';
+            return lines;
+        }
+
+        // 1. Judgment: which strokes carry the drawing.
+        //    Base score: long, dark, heavy lines first. Then strokes are taken in that
+        //    order, and a stroke that runs alongside lines already taken (hair, grass,
+        //    wood grain, a doubled edge) is skipped once enough of its neighbours are
+        //    drawn: the drawing suggests texture with a few lines and keeps the features.
+        const widths = strokes.map((s) => s.width).sort((a, c) => a - c);
+        const medW = widths[Math.floor(widths.length / 2)] || 1;
+        const minLen = diag * (0.003 + 0.02 * simple);
+        strokes.forEach(function (s) {
+            const wRel = clamp(s.width / medW, 0.3, 2.5);
+            s.score = Math.pow(s.len, 0.75) * (0.3 + s.ink) * (0.55 + 0.45 * wRel);
+        });
+        strokes = strokes.filter(function (s) {
+            // Tiny closed loops are specks and dots, not lines.
+            const e0 = s.px[0];
+            const e1 = s.px[s.px.length - 1];
+            const loop = Math.abs(e0[0] - e1[0]) + Math.abs(e0[1] - e1[1]) <= 2;
+            if (loop && s.len < diag * (0.01 + 0.02 * simple)) return false;
+            if (s.len >= minLen) return true;
+            // Short marks survive only if they are dark (eyes, nostrils, corners of a mouth).
+            return s.len >= Math.max(0.6, minLen * 0.3) && s.ink > 0.7 && simple < 0.9;
+        });
+        strokes.sort((a, c) => c.score - a.score);
+        let total = 0;
+        for (const s of strokes) total += s.len;
+        const budget = total * (1 - 0.7 * simple);
+        // How many parallel neighbours a stroke may have before it is left out.
+        const allow = 0.35 + 3.2 * (1 - focus) * (1 - 0.5 * simple);
+        const cover = coverMaps(res.w, res.h, Math.max(2.5, 0.007 * Math.hypot(res.w, res.h)));
+        let acc = 0;
+        const kept = [];
+        for (const s of strokes) {
+            if (acc >= budget) break;
+            const ori = orientations(s.px);
+            if (kept.length && cover.read(s.px, ori) > allow) continue;
+            cover.stamp(s.px, ori);
+            kept.push(s);
+            acc += s.len;
+        }
+        if (!kept.length) {
+            lines.note = 'Simplicity left no lines. Try a lower value.';
+            return lines;
+        }
+
+        // 2. Pens: main lines (the strongest half by score) and fine lines.
+        const cutScore = kept[Math.floor(kept.length * 0.45)].score;
+        const heavyW = medW * (1.35 - 0.45 * weight);
+
+        // 3. Hand.
+        const scale = clamp(diag / 300, 0.5, 2.5);
+        const hand = {
+            simplify: (0.12 + 0.75 * loose) * Math.sqrt(scale),
+            wob: (0.06 + 0.55 * loose) * Math.sqrt(scale),
+            tremor: 0.02 + 0.05 * loose,
+            over: (0.4 + 2.6 * loose) * Math.sqrt(scale),
+            cornerSplit: 0.15 + 0.6 * loose,
+            gaps: 0.05 + 0.3 * loose,
+            passes: Math.max(1, P.passes | 0),
+            drift: (0.25 + 0.9 * loose) * Math.sqrt(scale),
+            heavyGap: 0.22 + 0.25 * loose
+        };
+        for (const s of kept) {
+            // Small features are drawn with more care than long sweeping lines.
+            const care = clamp(s.len / 30, 0.25, 1);
+            let p = unstair(s.pts, 2);
+            p = Patterns.rdp(p, hand.simplify * clamp(s.len / 15, 0.3, 1));
+            p = straighten(p, 0.012 + 0.02 * loose);
+            p = chaikin(p, 2, 0.45);
+            if (p.length < 2) continue;
+            const pen = s.score >= cutScore ? 0 : 1;
+            const heavy = weight > 0 && s.width >= heavyW && s.len > minLen * 1.5 && r() < 0.4 + 0.6 * weight;
+            handDraw(
+                p,
+                Object.assign({}, hand, {
+                    heavy: heavy,
+                    wob: hand.wob * care,
+                    over: hand.over * care,
+                    drift: hand.drift * care,
+                    cornerSplit: hand.cornerSplit * care
+                }),
+                r,
+                N,
+                lines,
+                pen
+            );
+        }
+
+        // 4. Optional shading from the photo's darks (same patches as the Flow style).
+        if (P.hatch > 0 && D) {
+            const shade = drawFlow(Object.assign({}, P, { detail: 0, len: 6 }), b, r, N, D, true);
+            for (const l of shade) lines.push(l);
+        }
+        return lines;
+    }
+
+    function draw(P, b, r, N, D) {
+        if (P.style !== 'flow' && P._ink && P._ink.data) return drawInk(P, b, r, N, D);
+        const lines = drawFlow(P, b, r, N, D);
+        if (P.style !== 'flow' && P._inkError) lines.note = P._inkError;
+        return lines;
+    }
+
     const GENERATOR = {
         name: 'Sketch',
         img: true,
         seeded: true,
-        layers: ['Gesture', 'Accents', 'Shading'],
+        layers: ['Main lines', 'Fine lines', 'Shading'],
         f: draw,
+        // Runs before drawing: the app loads the line-art model and puts its ink map in
+        // P._ink (see lineart.js). Flow needs nothing.
+        needsInk: (P) => P.style !== 'flow',
+        // Which settings apply to the chosen style.
+        shows: function (P, key) {
+            const flow = P.style === 'flow';
+            if (key === 'len' || key === 'detail') return flow;
+            if (key === 'res' || key === 'simple' || key === 'weight' || key === 'focus') return !flow;
+            return true;
+        },
         p: [
-            ['loose', 'Looseness', 0, 1, 0.01, 0.5],
+            [
+                'style',
+                'Style',
+                'select',
+                [
+                    ['sketch', 'Loose sketch (AI)'],
+                    ['contour', 'Clean contour (AI)'],
+                    ['flow', 'Flow (no download)']
+                ],
+                'sketch'
+            ],
+            ['res', 'Detail', 384, 1024, 64, 768],
+            ['simple', 'Simplicity', 0, 1, 0.01, 0.2],
+            ['loose', 'Looseness', 0, 1, 0.01, 0.4],
+            ['weight', 'Line weight', 0, 1, 0.01, 0.5],
+            ['passes', 'Passes', 1, 4, 1, 1],
+            ['focus', 'Declutter', 0, 1, 0.01, 0.5],
+            ['hatch', 'Hatching', 0, 1, 0.01, 0],
             ['len', 'Stroke length (mm)', 6, 80, 1, 28],
-            ['passes', 'Passes', 1, 4, 1, 2],
-            ['detail', 'Detail', 0, 1, 0.01, 0.5],
-            ['hatch', 'Hatching', 0, 1, 0.01, 0.5]
+            ['detail', 'Flow detail', 0, 1, 0.01, 0.5]
         ]
     };
 

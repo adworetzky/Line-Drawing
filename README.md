@@ -4,7 +4,7 @@ A browser-based tool for pen plotter drawings. It turns photographs into line dr
 
 Plotter studio, which used to be a separate tool, now lives here as Pattern mode.
 
-**Sketch** (Photo mode > Render mode) draws the photo the way an artist sketches it rather than tracing its edges: long, loose gesture lines that follow the direction the shapes flow, firmer accents on the strongest small edges, and patches of hatching in the darks. Strokes overshoot their ends, repeat with a little drift and sometimes break, so the result reads as drawn by hand. Controls: Looseness, Stroke length, Passes, Detail, Hatching, and Reshuffle for a fresh take. With 2 or 3 pens and "By layer", gesture, accents and shading each get their own pen.
+**Sketch** (Photo mode > Render mode) makes drawings that read as done by hand. A small neural network trained to draw from photos (Informative Drawings, run in your browser) first decides which lines an artist would put down. Sketch then judges those lines: it keeps long, confident ones and the dark small marks that carry a likeness (eyes, mouth), and suggests texture such as hair or brickwork with a few lines instead of all of them. Each kept line is redrawn by hand: simplified, wobbling a little, overshooting at its ends and corners, with heavy lines gone over twice. Styles: **Loose sketch** (construction lines, crude but lifelike), **Clean contour** (confident outlines) and **Flow** (the older, model-free strokes along the photo's flow). Controls: Detail (the size the model sees; higher is slower), Simplicity, Looseness, Line weight, Passes, Declutter, Hatching, and Reshuffle. Each AI style downloads a 9.3 MB model the first time it is used; drawing takes a few seconds on a laptop. With 2 or 3 pens and "By layer", main lines, fine lines and shading each get their own pen.
 
 **Fully responsive** — works on desktop, tablet, and mobile.
 
@@ -231,3 +231,7 @@ Line-Drawing/
 ## License
 
 This project is provided as-is for educational and personal use.
+
+### Credits
+
+Sketch's line-art models are from *Learning to generate line drawings that convey geometry and semantics* (Caroline Chan, Frédo Durand, Phillip Isola, CVPR 2022; [code](https://github.com/carolineec/informative-drawings), MIT licence), as ONNX exports by [Kazuhito00/Informative-Drawings-ONNX-Sample](https://github.com/Kazuhito00/Informative-Drawings-ONNX-Sample) (MIT licence). The copies in `models/` were changed to accept any image size and to store weights in half precision.

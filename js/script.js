@@ -767,7 +767,9 @@
                 // Hide the photo overlay so the drawing itself is visible.
                 $('c-input').classList.add('hide-source');
                 $('btn-toggle-source').classList.remove('active');
-                if (!result.totalPaths) {
+                if (result.note) {
+                    showNotice(result.note);
+                } else if (!result.totalPaths) {
                     showNotice(
                         'No lines found. Try widening the threshold range or lowering Min Points.'
                     );
@@ -781,13 +783,16 @@
             .finally(function () {
                 processing = false;
                 $('btn-generate').disabled = false;
-                setProgress(0);
+                // Leave a notice from this render up; it hides itself.
+                if (performance.now() - noticeAt > 200) setProgress(0);
             });
     }
 
     // Short-lived message in the progress bar area, instead of silent failures.
     var noticeTimer = null;
+    var noticeAt = -1e9;
     function showNotice(text) {
+        noticeAt = performance.now();
         var bar = $('progress-bar');
         var label = $('progress-text');
         if (!bar || !label) return;
@@ -874,26 +879,40 @@
     }
 
     function renderWave(kind) {
-        return new Promise(function (resolve, reject) {
-            try {
-                var t0 = performance.now();
-                var dim = canvasDim;
-                var k = dim.dpi / 25.4;
-                var box = {
-                    x: contentRect.x / k,
-                    y: contentRect.y / k,
-                    w: contentRect.w / k,
-                    h: contentRect.h / k
-                };
-                if (box.w < 1 || box.h < 1) throw new Error('The photo is outside the margin');
-                var dark = makeDarkFn($('c-input'), dim.dpi, contentRect);
-                var seed = Patterns.GENERATORS[kind].seeded ? sketchSeed : 1;
-                var res = Patterns.generate(kind, waveParams[kind], seed, box, dark);
-                var gen = Patterns.GENERATORS[kind];
-                resolve(drawPolylines(res.lines, box, seed, gen.name, t0, gen.layers));
-            } catch (e) {
-                reject(e);
-            }
+        var t0 = performance.now();
+        var dim = canvasDim;
+        var k = dim.dpi / 25.4;
+        var gen = Patterns.GENERATORS[kind];
+        var box = {
+            x: contentRect.x / k,
+            y: contentRect.y / k,
+            w: contentRect.w / k,
+            h: contentRect.h / k
+        };
+        if (box.w < 1 || box.h < 1) return Promise.reject(new Error('The photo is outside the margin'));
+        var params = Object.assign({}, waveParams[kind]);
+        // Sketch draws from a line-art map made by a small neural network (lineart.js).
+        var prepare = Promise.resolve();
+        if (gen.needsInk && gen.needsInk(params) && typeof LineArt !== 'undefined') {
+            prepare = LineArt.inkMap(params.style, $('c-input'), contentRect, params.res, setProgress)
+                .then(function (ink) {
+                    params._ink = ink;
+                })
+                .catch(function (e) {
+                    console.error('Line-art model error:', e);
+                    params._inkError =
+                        'The drawing model could not load, so this uses the Flow style. ' +
+                        ((e && e.message) || '');
+                });
+        }
+        return prepare.then(function () {
+            setProgress(90, 'Drawing strokes...');
+            var dark = makeDarkFn($('c-input'), dim.dpi, contentRect);
+            var seed = gen.seeded ? sketchSeed : 1;
+            var res = Patterns.generate(kind, params, seed, box, dark);
+            var result = drawPolylines(res.lines, box, seed, gen.name, t0, gen.layers);
+            result.note = res.note;
+            return result;
         });
     }
 
@@ -1121,7 +1140,9 @@
                 }
                 if (q[2] === 0 && q[3] === 1 && q[4] === 1) {
                     return (
-                        '<div class="toggle-row"><label for="' +
+                        '<div class="toggle-row" data-p="' +
+                        key +
+                        '"><label for="' +
                         id +
                         '">' +
                         q[1] +
@@ -1134,9 +1155,38 @@
                         ' /><span class="slider"></span></label></div>'
                     );
                 }
+                if (q[2] === 'select') {
+                    return (
+                        '<label class="control-label" data-p="' +
+                        key +
+                        '">' +
+                        q[1] +
+                        '<select id="' +
+                        id +
+                        '" data-k="' +
+                        key +
+                        '">' +
+                        q[3]
+                            .map(function (o) {
+                                return (
+                                    '<option value="' +
+                                    o[0] +
+                                    '"' +
+                                    (String(values[key]) === String(o[0]) ? ' selected' : '') +
+                                    '>' +
+                                    o[1] +
+                                    '</option>'
+                                );
+                            })
+                            .join('') +
+                        '</select></label>'
+                    );
+                }
                 var v = (+values[key]).toFixed(decimals(q[4]));
                 return (
-                    '<label class="control-label">' +
+                    '<label class="control-label" data-p="' +
+                    key +
+                    '">' +
                     q[1] +
                     '<div class="slider-row"><input type="range" id="' +
                     id +
@@ -1160,6 +1210,16 @@
         Patterns.GENERATORS[gen].p.forEach(function (q) {
             if (q[2] === 'text') $(container.id + '-' + q[0]).value = values[q[0]];
         });
+        showParamsFor(container, gen, values);
+    }
+
+    // Hide the settings that don't apply (a generator may say with shows(values, key)).
+    function showParamsFor(container, gen, values) {
+        var g = Patterns.GENERATORS[gen];
+        if (!g || !g.shows) return;
+        container.querySelectorAll('[data-p]').forEach(function (el) {
+            el.style.display = g.shows(values, el.dataset.p) ? '' : 'none';
+        });
     }
 
     // Read a change from one of those controls into values; true if it was one.
@@ -1168,7 +1228,7 @@
         var key = el.dataset && el.dataset.k;
         if (!key) return false;
         if (el.type === 'checkbox') values[key] = el.checked ? 1 : 0;
-        else if (el.tagName === 'TEXTAREA') values[key] = el.value;
+        else if (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') values[key] = el.value;
         else {
             values[key] = parseFloat(el.value);
             var span = el.parentNode.querySelector('.slider-value');
@@ -1309,7 +1369,10 @@
         });
         wave.addEventListener('input', function (e) {
             var kind = readOption('opt-render-mode');
-            if (waveParams[kind] && readParamChange(e, waveParams[kind])) scheduleAutoGenerate();
+            if (waveParams[kind] && readParamChange(e, waveParams[kind])) {
+                if (e.target.tagName === 'SELECT') showParamsFor(wave, kind, waveParams[kind]);
+                scheduleAutoGenerate();
+            }
         });
         wave.addEventListener('change', function (e) {
             var kind = readOption('opt-render-mode');

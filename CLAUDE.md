@@ -26,8 +26,12 @@ styles.css          — Light/dark responsive CSS (tokens in :root, dark overrid
 js/
   script.js         — Main app controller: UI wiring, presets, image loading, export
   patterns.js       — Pattern generators (pure functions returning mm polylines), pen splits
-  sketch.js         — Sketch style: loose hand-drawn strokes along the photo's flow, registered
-                      as the photo generator `sketch` in Patterns (load after patterns.js)
+  sketch.js         — Sketch style: vectorizes a line-art map into judged, hand-drawn strokes
+                      (or, in the Flow style, strokes along the photo's flow); registered as the
+                      photo generator `sketch` in Patterns (load after patterns.js)
+  lineart.js        — Runs the line-art models in models/ with onnxruntime-web and caches
+                      the ink maps Sketch draws from (load before script.js)
+models/             — Informative Drawings ONNX models (fp16 weights, dynamic size, ~9.3 MB each)
   LineRender.js     — Processing pipeline: contour extraction, simplification, hatching, rendering
   editor.js         — Interactive editing: select/pan/erase tools, undo/redo history
   gpu.js            — WebGL shader programs (grayscale, threshold, Sobel, blur) with CPU fallback
