@@ -1070,9 +1070,54 @@ const Sketch = (function () {
                 const extra = k > 0;
                 const heavyPass = o.heavy && k === passes - 1 && k > 0;
                 const drift = extra ? (heavyPass ? o.heavyGap : o.drift) : 0;
+                const from = out.length;
                 wobblePass(s, o, r, N, out, pen, k, drift, extra);
+                if (k === 0 && o.thick > 0) {
+                    const end = out.length;
+                    for (let j = from; j < end; j++) thicken(out[j], o.thick, o.thickGap, r, N, out, pen);
+                }
             }
         });
+    }
+
+    /**
+     * Line weight for a plotter: extra passes hugging a drawn line, a fraction of a
+     * millimetre to either side, so the pen lays down one bold line. The passes close
+     * in at both ends, the way a marker or a pressed nib swells and tapers.
+     */
+    function thicken(line, n, gap, r, N, out, pen) {
+        const m = line.length;
+        if (m < 3) return;
+        const cum = new Float32Array(m);
+        for (let i = 1; i < m; i++) cum[i] = cum[i - 1] + Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]);
+        const L = cum[m - 1];
+        if (L < 1.5) return;
+        const taper = Math.min(0.3 * L, 5);
+        for (let j = 1; j <= n; j++) {
+            const side = j % 2 ? 1 : -1;
+            const d = gap * Math.ceil(j / 2) * (0.85 + 0.3 * r());
+            const z = r() * 500;
+            // Each pass starts and ends a little inside the line, at its own spot.
+            const t0 = L * 0.06 * r();
+            const t1 = L * (1 - 0.06 * r());
+            const q = [];
+            for (let i = 0; i < m; i++) {
+                const t = cum[i];
+                if (t < t0 || t > t1) continue;
+                const a = line[Math.max(0, i - 1)];
+                const c = line[Math.min(m - 1, i + 1)];
+                const l = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1;
+                const e = Math.min(1, (t - t0) / taper, (t1 - t) / taper);
+                const prof = e <= 0 ? 0 : e * e * (3 - 2 * e);
+                const off = side * d * prof * (0.8 + 0.4 * N(t * 0.08, z, 5.3 + j));
+                q.push([line[i][0] - ((c[1] - a[1]) / l) * off, line[i][1] + ((c[0] - a[0]) / l) * off]);
+            }
+            if (q.length < 2) continue;
+            // Alternate directions, as the pen comes back along the line.
+            if (j % 2) q.reverse();
+            q.pen = pen;
+            out.push(q);
+        }
     }
 
     function wobblePass(s, o, r, N, out, pen, k, drift, extra) {
@@ -1293,6 +1338,69 @@ const Sketch = (function () {
         return [a, c];
     }
 
+    let lastStats = null;
+
+    /**
+     * Marks the strokes on the outer silhouette (s.outer): the drawing's lines are
+     * smudged into a solid shape on a coarse grid, the empty space reachable from the
+     * page edge is the outside, and a stroke that mostly runs along it is an outline.
+     * A photo filled edge to edge has little outside, so few strokes are marked.
+     */
+    function markOutline(kept, w, h, minLen) {
+        const g = 4;
+        const gw = Math.ceil(w / g) + 2;
+        const gh = Math.ceil(h / g) + 2;
+        const R = Math.max(2, Math.round((0.018 * Math.hypot(w, h)) / g));
+        let occ = new Uint8Array(gw * gh);
+        for (const s of kept) for (const q of s.px) occ[((q[0] / g) | 0) + 1 + (((q[1] / g) | 0) + 1) * gw] = 1;
+        // Smudge: grow the lines by R cells so they close into shapes.
+        const grow = (src, rad) => {
+            const tmp = new Uint8Array(gw * gh);
+            const dst = new Uint8Array(gw * gh);
+            for (let y = 0; y < gh; y++) {
+                let last = -1e9;
+                for (let x = 0; x < gw; x++) if (src[x + y * gw]) last = x; else if (x - last <= rad) tmp[x + y * gw] = 1;
+                last = 1e9;
+                for (let x = gw - 1; x >= 0; x--) if (src[x + y * gw]) last = x; else if (last - x <= rad) tmp[x + y * gw] = 1;
+                for (let x = 0; x < gw; x++) if (src[x + y * gw]) tmp[x + y * gw] = 1;
+            }
+            for (let x = 0; x < gw; x++) {
+                let last = -1e9;
+                for (let y = 0; y < gh; y++) if (tmp[x + y * gw]) last = y; else if (y - last <= rad) dst[x + y * gw] = 1;
+                last = 1e9;
+                for (let y = gh - 1; y >= 0; y--) if (tmp[x + y * gw]) last = y; else if (last - y <= rad) dst[x + y * gw] = 1;
+                for (let y = 0; y < gh; y++) if (tmp[x + y * gw]) dst[x + y * gw] = 1;
+            }
+            return dst;
+        };
+        occ = grow(occ, R);
+        // Outside: empty cells reachable from the border (the grid has a 1-cell rim).
+        const out = new Uint8Array(gw * gh);
+        const stack = [];
+        for (let x = 0; x < gw; x++) stack.push(x, x + (gh - 1) * gw);
+        for (let y = 0; y < gh; y++) stack.push(y * gw, gw - 1 + y * gw);
+        while (stack.length) {
+            const i = stack.pop();
+            if (out[i] || occ[i]) continue;
+            out[i] = 1;
+            const x = i % gw;
+            if (x > 0) stack.push(i - 1);
+            if (x < gw - 1) stack.push(i + 1);
+            if (i >= gw) stack.push(i - gw);
+            if (i < gw * (gh - 1)) stack.push(i + gw);
+        }
+        // Count only real outside, not the rim, so a full-frame photo marks little.
+        let outside = 0;
+        for (let y = 1; y < gh - 1; y++) for (let x = 1; x < gw - 1; x++) outside += out[x + y * gw];
+        if (outside < 0.04 * (gw - 2) * (gh - 2)) return;
+        const near = grow(out, R + 2);
+        for (const s of kept) {
+            if (s.len < minLen * 2) continue;
+            let c = 0;
+            for (const q of s.px) c += near[((q[0] / g) | 0) + 1 + (((q[1] / g) | 0) + 1) * gw];
+            s.outer = c / s.px.length > 0.6;
+        }
+    }
     function drawInk(P, b, r, N, D) {
         const ink = P._ink;
         const loose = clamp(P.loose, 0, 1);
@@ -1316,26 +1424,35 @@ const Sketch = (function () {
         const widths = strokes.map((s) => s.width).sort((a, c) => a - c);
         const medW = widths[Math.floor(widths.length / 2)] || 1;
         const minLen = diag * (0.003 + 0.02 * simple);
+        const busyLen = (s) => s.len >= minLen * (1 + 1.5 * busy);
+        // Busy photos (a facade, a crowd, foliage) hold far more lines than a drawing
+        // of them would. Past a set amount of line per page, the drawing keeps fewer
+        // lines and favours the long, structural ones, as a person would.
+        let raw = 0;
+        for (const s of strokes) raw += s.len;
+        const cap = diag * 24 * (1 - 0.6 * simple);
+        const busy = clamp(raw / cap - 1, 0, 1);
         strokes.forEach(function (s) {
             const wRel = clamp(s.width / medW, 0.3, 2.5);
-            s.score = Math.pow(s.len, 0.75) * (0.3 + s.ink) * (0.55 + 0.45 * wRel);
+            s.score = Math.pow(s.len, 0.75 + 0.1 * busy) * (0.3 + s.ink) * (0.55 + 0.45 * wRel);
         });
         strokes = strokes.filter(function (s) {
             // Tiny closed loops are specks and dots, not lines.
             const e0 = s.px[0];
             const e1 = s.px[s.px.length - 1];
             const loop = Math.abs(e0[0] - e1[0]) + Math.abs(e0[1] - e1[1]) <= 2;
-            if (loop && s.len < diag * (0.01 + 0.02 * simple)) return false;
-            if (s.len >= minLen) return true;
+            if (loop && s.len < diag * (0.01 + 0.02 * simple + 0.02 * busy)) return false;
+            if (busyLen(s)) return true;
             // Short marks survive only if they are dark (eyes, nostrils, corners of a mouth).
             return s.len >= Math.max(0.6, minLen * 0.3) && s.ink > 0.7 && simple < 0.9;
         });
         strokes.sort((a, c) => c.score - a.score);
         let total = 0;
         for (const s of strokes) total += s.len;
-        const budget = total * (1 - 0.7 * simple);
+        const budget = Math.min(total * (1 - 0.7 * simple), cap);
+        lastStats = { busy: busy, total: total / diag, n: strokes.length, short: strokes.filter((s) => s.len < diag * 0.04).length / strokes.length };
         // How many parallel neighbours a stroke may have before it is left out.
-        const allow = 0.35 + 3.2 * (1 - focus) * (1 - 0.5 * simple);
+        const allow = (0.35 + 3.2 * (1 - focus) * (1 - 0.5 * simple)) / (1 + busy);
         const cover = coverMaps(res.w, res.h, Math.max(2.5, 0.007 * Math.hypot(res.w, res.h)));
         let acc = 0;
         const kept = [];
@@ -1352,9 +1469,16 @@ const Sketch = (function () {
             return lines;
         }
 
-        // 2. Pens: main lines (the strongest half by score) and fine lines.
+        // 2. Weight: the outer silhouette is drawn heaviest, then the main lines (the
+        //    strongest by score); fine inner detail stays light.
+        markOutline(kept, res.w, res.h, minLen);
+        lastStats.outer = kept.filter((s) => s.outer).length;
+        lastStats.kept = kept.length;
         const cutScore = kept[Math.floor(kept.length * 0.45)].score;
-        const heavyW = medW * (1.35 - 0.45 * weight);
+        const gap = 0.16 * (0.8 + 0.4 * weight);
+        const thickOut = weight < 0.1 ? 0 : weight < 0.7 ? 2 : 3;
+        const thickMain = weight < 0.3 ? 0 : 1;
+        const thickFine = weight < 0.85 ? 0 : 1;
 
         // 3. Hand.
         const scale = clamp(diag / 300, 0.5, 2.5);
@@ -1377,12 +1501,14 @@ const Sketch = (function () {
             p = straighten(p, 0.012 + 0.02 * loose);
             p = chaikin(p, 2, 0.45);
             if (p.length < 2) continue;
-            const pen = s.score >= cutScore ? 0 : 1;
-            const heavy = weight > 0 && s.width >= heavyW && s.len > minLen * 1.5 && r() < 0.4 + 0.6 * weight;
+            const pen = s.outer || s.score >= cutScore ? 0 : 1;
+            const thick = s.outer ? thickOut : pen === 0 ? thickMain : thickFine;
             handDraw(
                 p,
                 Object.assign({}, hand, {
-                    heavy: heavy,
+                    heavy: false,
+                    thick: thick,
+                    thickGap: gap,
                     wob: hand.wob * care,
                     over: hand.over * care,
                     drift: hand.drift * care,
@@ -1453,5 +1579,5 @@ const Sketch = (function () {
 
     if (typeof Patterns !== 'undefined') Patterns.GENERATORS.sketch = GENERATOR;
 
-    return { draw: draw, GENERATOR: GENERATOR, TAU: TAU };
+    return { draw: draw, GENERATOR: GENERATOR, TAU: TAU, stats: () => lastStats };
 })();
