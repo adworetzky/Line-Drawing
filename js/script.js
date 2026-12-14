@@ -1107,20 +1107,22 @@
     }
 
     // Put the drawing as made back on the canvas, in the current pen colors and width.
+    // Put the drawing back as made, keeping the colors and widths now on screen.
     function restoreRawDrawing() {
+        var looks = {};
         liveGroups().forEach(function (g) {
+            if (g.name) looks[g.name] = { color: g.strokeColor, width: g.strokeWidth };
             g.remove();
         });
         cleanRaw.forEach(function (g) {
-            paper.project.activeLayer.addChild(g.clone({ insert: false }));
+            var copy = cloneGroup(g);
+            paper.project.activeLayer.addChild(copy);
+            var look = looks[copy.name];
+            if (!look) return;
+            if (look.color) copy.strokeColor = look.color;
+            if (look.width != null) copy.strokeWidth = look.width;
         });
-        recolorPens();
-        if (mode === 'photo' && !readOption('opt-weight-var')) {
-            var px = penWidthPx(canvasDim.dpi);
-            liveGroups().forEach(function (g) {
-                g.strokeWidth = px;
-            });
-        }
+        updateLayers();
     }
 
     // New pen count or split: share out the drawing as made, then clean it again.
@@ -1605,10 +1607,15 @@
         );
     }
 
+    // Paper adds " 1" to a copy's name while the original is still on the canvas.
+    function cloneGroup(g) {
+        var copy = g.clone({ insert: false });
+        if (g.name) copy.name = g.name;
+        return copy;
+    }
+
     function snapshotDrawing() {
-        return liveGroups().map(function (g) {
-            return g.clone({ insert: false });
-        });
+        return liveGroups().map(cloneGroup);
     }
 
     function restoreDrawing(saved) {
@@ -1616,7 +1623,7 @@
             g.remove();
         });
         saved.forEach(function (g) {
-            paper.project.activeLayer.addChild(g.clone({ insert: false }));
+            paper.project.activeLayer.addChild(cloneGroup(g));
         });
         if (mode === 'photo') applyPenSplit();
     }
