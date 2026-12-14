@@ -38,11 +38,13 @@
         "GPUProcessor": "readonly",
         "Patterns": "readonly",
         "ColorLayers": "readonly",
-        "Decor": "readonly"
+        "Decor": "readonly",
+        "Cleanup": "readonly",
+        "LineArt": "readonly"
       }
     },
     {
-      "files": ["js/patterns.js"],
+      "files": ["js/patterns.js", "js/cleanup.js"],
       "rules": {
         "no-unused-vars": "off"
       }

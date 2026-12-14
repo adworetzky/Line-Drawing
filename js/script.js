@@ -341,6 +341,7 @@
 
         var dim = getCanvasDimensions();
         var prevDim = canvasDim;
+        forgetRawDrawing();
 
         // Draw to input canvas with selected fit mode
         var cInput = $('c-input');
@@ -451,9 +452,14 @@
 
         Editor.init({
             onSelectionChange: updateSelectionInfo,
-            onHistoryChange: updateHistoryButtons,
+            onHistoryChange: function () {
+                updateHistoryButtons();
+                // An edit or undo: the drawing kept before cleanup no longer matches.
+                forgetRawDrawing();
+            },
             onZoomChange: updateZoomLabel,
             onRestore: function () {
+                forgetRawDrawing();
                 updateLayers();
                 updateStats();
             }
@@ -1073,6 +1079,160 @@
         };
     }
 
+    // ── Plot cleanup ──
+    // Before plotting: drop specks, join strokes whose ends touch, and order the strokes
+    // to cut pen-up travel. The drawing as made is kept, so changing the settings or
+    // turning cleanup off starts again from it.
+    var CLEANUP_KEY = 'ld-cleanup';
+    var cleanRaw = null;
+    var cleanBefore = null;
+    var cleanResult = null;
+
+    function cleanupSettings() {
+        return {
+            on: readOption('opt-cleanup'),
+            joinMm: readOption('opt-join-gap'),
+            speckMm: readOption('opt-speck-size')
+        };
+    }
+
+    function cleanupActive() {
+        return !!(cleanRaw && cleanBefore && readOption('opt-cleanup'));
+    }
+
+    function forgetRawDrawing() {
+        cleanRaw = null;
+        cleanBefore = null;
+        cleanResult = null;
+    }
+
+    // Put the drawing as made back on the canvas, in the current pen colors and width.
+    function restoreRawDrawing() {
+        liveGroups().forEach(function (g) {
+            g.remove();
+        });
+        cleanRaw.forEach(function (g) {
+            paper.project.activeLayer.addChild(g.clone({ insert: false }));
+        });
+        recolorPens();
+        if (mode === 'photo' && !readOption('opt-weight-var')) {
+            var px = penWidthPx(canvasDim.dpi);
+            liveGroups().forEach(function (g) {
+                g.strokeWidth = px;
+            });
+        }
+    }
+
+    // New pen count or split: share out the drawing as made, then clean it again.
+    function resplitPens() {
+        if (cleanRaw) restoreRawDrawing();
+        applyPenSplit();
+        cleanupDrawing(true);
+    }
+
+    /**
+     * fresh: the drawing on the canvas is new, so keep it as made before cleaning.
+     * Otherwise the settings changed: start again from the kept drawing.
+     */
+    function cleanupDrawing(fresh) {
+        if (!paperReady || !canvasDim) return;
+        if (!liveGroups().length) {
+            forgetRawDrawing();
+            updateStats();
+            return;
+        }
+        if (fresh || !cleanRaw) {
+            cleanRaw = snapshotDrawing();
+            cleanBefore = LineRender.estimatePlotTime(liveGroups(), canvasDim.dpi);
+        } else {
+            restoreRawDrawing();
+        }
+        cleanResult = null;
+        var o = cleanupSettings();
+        if (o.on) {
+            try {
+                cleanResult = Cleanup.run(liveGroups(), {
+                    pxPerMm: canvasDim.dpi / 25.4,
+                    joinMm: o.joinMm,
+                    speckMm: o.speckMm,
+                    // Stipple dots are meant to be tiny.
+                    dropSpecks: !(mode === 'photo' && readOption('opt-render-mode') === 'stippling')
+                });
+            } catch (e) {
+                console.error('Cleanup error:', e);
+                showNotice('Cleanup failed, so the drawing is as made: ' + (e.message || e));
+                restoreRawDrawing();
+            }
+        }
+        applyInkPreview();
+        paper.view.draw();
+        updateStats();
+        updateLayers();
+    }
+
+    function updateCleanupSummary(est) {
+        var el = $('cleanup-summary');
+        if (!el) return;
+        if (!cleanupActive() || !cleanResult || !est) {
+            el.textContent = readOption('opt-cleanup')
+                ? ''
+                : 'Off. The plot follows the drawing as made.';
+            el.style.display = el.textContent ? '' : 'none';
+            return;
+        }
+        var b = cleanBefore;
+        var saved = Math.max(0, b.totalSeconds - est.totalSeconds);
+        var lifts = Math.max(0, b.penLifts - est.penLifts);
+        var parts = [];
+        parts.push(
+            saved > 0
+                ? 'Saves ' + LineRender.formatPlotTime(saved) + ': ' + b.formatted + ' before, ' + est.formatted + ' now.'
+                : 'Plot time ' + est.formatted + '. Nothing to save on this drawing.'
+        );
+        var extra = [];
+        if (lifts) extra.push(lifts + ' fewer pen lifts');
+        if (b.travelDistM > est.travelDistM) {
+            extra.push(
+                'travel ' + b.travelDistM + ' m to ' + est.travelDistM + ' m'
+            );
+        }
+        if (cleanResult.dropped) extra.push(cleanResult.dropped + ' specks dropped');
+        if (extra.length) parts.push(extra.join(', ').replace(/^./, function (c) {
+            return c.toUpperCase();
+        }) + '.');
+        el.textContent = parts.join(' ');
+        el.style.display = '';
+    }
+
+    var cleanupTimer = null;
+    function setupCleanup() {
+        try {
+            var saved = JSON.parse(localStorage.getItem(CLEANUP_KEY) || 'null');
+            if (saved) {
+                if (typeof saved.on === 'boolean') $('opt-cleanup').checked = saved.on;
+                if (saved.joinMm != null) setControlValue('opt-join-gap', saved.joinMm);
+                if (saved.speckMm != null) setControlValue('opt-speck-size', saved.speckMm);
+            }
+        } catch (e) {
+            /* ignore */
+        }
+        function changed() {
+            $('cleanup-options').style.display = readOption('opt-cleanup') ? '' : 'none';
+            try {
+                localStorage.setItem(CLEANUP_KEY, JSON.stringify(cleanupSettings()));
+            } catch (e) {
+                /* ignore */
+            }
+            clearTimeout(cleanupTimer);
+            cleanupTimer = setTimeout(function () {
+                if (liveGroups().length) cleanupDrawing(false);
+            }, 150);
+        }
+        $('panel-cleanup').addEventListener('input', changed);
+        $('panel-cleanup').addEventListener('change', changed);
+        $('cleanup-options').style.display = readOption('opt-cleanup') ? '' : 'none';
+    }
+
     // ── Pens ──
 
     // Share the current drawing's lines between pens (or put them back in their own
@@ -1174,12 +1334,12 @@
             schedulePattern();
         } else if (colorLayersOn()) {
             // Each pen is a layer of the photo, so a new pen count needs a new drawing.
-            if (liveGroups().length) applyPenSplit();
+            if (liveGroups().length) {
+                resplitPens();
+            }
             scheduleAutoGenerate();
         } else if (liveGroups().length) {
-            applyPenSplit();
-            updateLayers();
-            updateStats();
+            resplitPens();
         }
     }
 
@@ -1471,7 +1631,10 @@
         if (fresh) baseDrawing = null;
         var ko = knockoutSettings();
         var lab = labelSettings();
-        if (!ko.on && !lab.on && !baseDrawing) return Promise.resolve();
+        if (!ko.on && !lab.on && !baseDrawing) {
+            if (fresh) cleanupDrawing(true);
+            return Promise.resolve();
+        }
         var fontReady = ko.on ? Decor.loadFont(ko.font) : Promise.resolve();
         return fontReady.then(function () {
             if (token !== decorToken || !liveGroups().length) return;
@@ -1488,10 +1651,7 @@
                     showNotice('The text could not be added: ' + (e.message || e));
                 }
             }
-            applyInkPreview();
-            paper.view.draw();
-            updateStats();
-            updateLayers();
+            cleanupDrawing(true);
         });
     }
 
@@ -1904,6 +2064,9 @@
         $('stat-draw-dist').textContent = est.drawDistM + ' m';
         $('stat-travel-dist').textContent = est.travelDistM + ' m';
         $('stat-pen-lifts').textContent = est.penLifts;
+        var before = cleanupActive() ? cleanBefore : null;
+        $('stat-plot-before').textContent = before ? before.formatted : '-';
+        updateCleanupSummary(est);
     }
 
     function updateLayers() {
@@ -2891,7 +3054,7 @@
             .querySelectorAll('#sidebar-left input, #sidebar-left select')
             .forEach(function (el) {
                 if (el.id === 'opt-auto-generate' || el.id === 'file-input') return;
-                if (el.closest('#pattern-params, #wave-options, #panel-text')) return;
+                if (el.closest('#pattern-params, #wave-options, #panel-text, #panel-cleanup')) return;
                 var evt = el.type === 'range' ? 'input' : 'change';
                 el.addEventListener(evt, function () {
                     // These change the look of the drawing without tracing the photo again.
@@ -3289,6 +3452,7 @@
         setupThemeSwitcher();
         setupDimensionControls();
         setupMobileSidebar();
+        setupCleanup();
         setupPens();
         setupDecor();
         setupAutoGenerate();
