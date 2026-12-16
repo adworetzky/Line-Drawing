@@ -1260,6 +1260,17 @@
 
     // ── Pens ──
 
+    // The pen the pattern behind uses, when it is kept for the pattern alone; -1 otherwise.
+    // Color layers give every pen its own color of the photo, so they never give one up.
+    function reservedPatternPen() {
+        var pens = penCount();
+        if (pens < 2 || mode !== 'photo' || colorLayersOn()) return -1;
+        if (!readOption('opt-stack-on') || !readOption('opt-stack-reserve')) return -1;
+        var v = readOption('opt-stack-pen') || 'last';
+        var pen = v === 'last' ? 3 : parseInt(v) || 0;
+        return Math.min(pens - 1, pen);
+    }
+
     // Share the current drawing's lines between pens (or put them back in their own
     // layers with one pen). Works on any drawing, so a photo needn't be traced again.
     function applyPenSplit() {
@@ -1276,12 +1287,22 @@
                   h: contentRect.h / k
               }
             : { x: 0, y: 0, w: canvasDim.widthMm, h: canvasDim.heightMm };
-        var pick = Patterns.penPicker(
-            pens,
+        // With a pattern behind, its pen can be kept for the pattern alone, so the
+        // figure is shared out over the other pens and none of it lands on that pen.
+        var reserved = reservedPatternPen();
+        var basePick = Patterns.penPicker(
+            reserved < 0 ? pens : pens - 1,
             penSplitMode(),
             box,
             mode === 'pattern' ? pattern.seed : 1
         );
+        var pick =
+            reserved < 0
+                ? basePick
+                : function (i, x, y, layer) {
+                      var n = basePick(i, x, y, layer);
+                      return n >= reserved ? n + 1 : n;
+                  };
         var hidden = {};
         var items = [];
         groups.forEach(function (g) {
@@ -1674,7 +1695,12 @@
             if (!ko.on && !lab.on && !st.on) {
                 baseDrawing = null;
             } else {
-                if (!baseDrawing) baseDrawing = snapshotDrawing();
+                if (!baseDrawing) {
+                    // The drawing was shared out before the pattern was on: share it out
+                    // again so it keeps off the pattern's pen.
+                    if (reservedPatternPen() >= 0) applyPenSplit();
+                    baseDrawing = snapshotDrawing();
+                }
                 // The pattern goes in first, so the text knockout cuts it too.
                 if (st.on) {
                     try {
@@ -1930,7 +1956,8 @@
                     shape: readOption('opt-stack-shape'),
                     gap: readOption('opt-stack-gap'),
                     outline: !!readOption('opt-stack-outline'),
-                    pen: readOption('opt-stack-pen')
+                    pen: readOption('opt-stack-pen'),
+                    reserve: !!readOption('opt-stack-reserve')
                 })
             );
         } catch (e) {
@@ -1984,6 +2011,7 @@
                 if (saved.gap != null) setControlValue('opt-stack-gap', saved.gap);
                 $('opt-stack-outline').checked = !!saved.outline;
                 if (saved.pen) $('opt-stack-pen').value = saved.pen;
+                if (saved.reserve != null) $('opt-stack-reserve').checked = !!saved.reserve;
             }
         } catch (e) {
             /* ignore a damaged saved state */
