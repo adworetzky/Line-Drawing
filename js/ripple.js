@@ -462,7 +462,7 @@ const Ripple = (function () {
         layers: ['Rings'],
         f: draw,
         p: [
-            ['spacing', 'Line spacing in darks (mm)', 0.3, 3, 0.05, 0.45],
+            ['spacing', 'Line spacing in darks (mm)', 0.3, 3, 0.05, 0.8],
             ['range', 'Spacing in lights (x)', 1, 16, 0.5, 8],
             ['contrast', 'Contrast', 0.3, 3, 0.05, 1],
             ['skip', 'Leave lights blank', 0, 0.6, 0.01, 0.05],
