@@ -457,13 +457,32 @@
                 // An edit or undo: the drawing kept before cleanup no longer matches.
                 forgetRawDrawing();
             },
-            onZoomChange: updateZoomLabel,
+            onZoomChange: function () {
+                updateZoomLabel.apply(null, arguments);
+                if (typeof Ripple !== 'undefined') Ripple.drawMarkers();
+            },
             onRestore: function () {
                 forgetRawDrawing();
                 updateLayers();
                 updateStats();
             }
         });
+
+        // Ripple style: centers placed on the photo redraw the drawing when they change.
+        if (typeof Ripple !== 'undefined') {
+            Ripple.attach({
+                rect: function () {
+                    return mode === 'photo' && imageLoaded ? contentRect : null;
+                },
+                redraw: function redrawRipple() {
+                    if (mode !== 'photo' || !imageLoaded) return;
+                    if (processing) setTimeout(redrawRipple, 150);
+                    else generate();
+                }
+            });
+            Ripple.setActive(mode === 'photo' && readOption('opt-render-mode') === 'ripple');
+            Ripple.drawMarkers();
+        }
 
         fitCanvasToView();
 
@@ -783,6 +802,7 @@
                 updateStats(result);
                 updateLayers(result);
                 decorate(true);
+                if (typeof Ripple !== 'undefined') Ripple.drawMarkers();
                 // Hide the photo overlay so the drawing itself is visible.
                 $('c-input').classList.add('hide-source');
                 $('btn-toggle-source').classList.remove('active');
@@ -2000,6 +2020,7 @@
             else hide(el);
         });
         updateRenderModeUI();
+        if (mode === 'pattern' && typeof Ripple !== 'undefined') Ripple.setActive(false);
         hide($('pattern-note'));
 
         if (mode === 'pattern') {
@@ -3128,11 +3149,14 @@
                     '<button id="btn-sketch-reshuffle" class="ld-btn" type="button">Reshuffle</button>'
                 );
             }
+            if (renderMode === 'ripple' && typeof Ripple !== 'undefined')
+                waveBox.insertAdjacentHTML('afterbegin', Ripple.panelHTML());
             show(waveBox);
         } else {
             hide(waveBox);
             waveBox.innerHTML = '';
         }
+        if (typeof Ripple !== 'undefined') Ripple.setActive(renderMode === 'ripple');
     }
 
     function setupRenderModeToggle() {
