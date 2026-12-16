@@ -38,6 +38,7 @@
         "GPUProcessor": "readonly",
         "Patterns": "readonly",
         "ColorLayers": "readonly",
+        "Stack": "readonly",
         "Decor": "readonly",
         "Cleanup": "readonly",
         "LineArt": "readonly"

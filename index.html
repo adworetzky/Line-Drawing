@@ -38,8 +38,9 @@
         <script src="./js/sketch.js?v=sk6" type="text/javascript"></script>
         <script src="./js/lineart.js?v=sk6" type="text/javascript"></script>
         <script src="./js/decor.js?v=pm5" type="text/javascript"></script>
+        <script src="./js/stack.js?v=st1" type="text/javascript"></script>
         <script src="./js/cleanup.js?v=cl1" type="text/javascript"></script>
-        <script src="./js/script.js?v=cl2" defer></script>
+        <script src="./js/script.js?v=st1" defer></script>
     </head>
     <body>
         <!-- Loading overlay -->
@@ -689,6 +690,72 @@
                             Background color
                             <input type="color" id="opt-bg-color" value="#ffffff" />
                         </label>
+                    </div>
+                </section>
+
+                <!-- Pattern behind the photo (layer stacking with hidden lines) -->
+                <section class="panel" data-mode-only="photo">
+                    <h3 class="panel-title" data-toggle="panel-stack">Pattern behind</h3>
+                    <div class="panel-body" id="panel-stack">
+                        <div class="toggle-row">
+                            <label for="opt-stack-on">Pattern behind the photo</label>
+                            <label class="switch">
+                                <input type="checkbox" id="opt-stack-on" />
+                                <span class="slider"></span>
+                            </label>
+                        </div>
+                        <div id="stack-options" class="sub-options" style="display: none">
+                            <span class="hint">The pattern's lines stop at the figure, so it reads as solid. Works best with Remove background on.</span>
+                            <label class="control-label">
+                                Pattern
+                                <select id="opt-stack-gen"></select>
+                            </label>
+                            <label class="control-label">
+                                Preset
+                                <select id="opt-stack-preset"></select>
+                            </label>
+                            <label class="control-label">
+                                Seed
+                                <div class="seed-row">
+                                    <input type="number" id="opt-stack-seed" min="0" max="999999" step="1" value="2718" />
+                                    <button id="btn-stack-reseed" class="ld-btn" type="button">New seed</button>
+                                </div>
+                            </label>
+                            <div id="stack-params"></div>
+                            <label class="control-label">
+                                Figure shape
+                                <select id="opt-stack-shape">
+                                    <option value="auto">Cut-out if there is one</option>
+                                    <option value="cutout">Cut-out from Remove background</option>
+                                    <option value="lines">Outline of the drawing</option>
+                                </select>
+                            </label>
+                            <label class="control-label">
+                                Gap around the figure (mm)
+                                <div class="slider-row">
+                                    <input type="range" id="opt-stack-gap" min="0" max="6" step="0.1" value="1" />
+                                    <span class="slider-value" data-for="opt-stack-gap">1.0</span>
+                                </div>
+                            </label>
+                            <div class="toggle-row">
+                                <label for="opt-stack-outline">Outline the figure</label>
+                                <label class="switch">
+                                    <input type="checkbox" id="opt-stack-outline" />
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                            <label class="control-label">
+                                Pen
+                                <select id="opt-stack-pen">
+                                    <option value="last" selected>Last pen</option>
+                                    <option value="0">Pen 1</option>
+                                    <option value="1">Pen 2</option>
+                                    <option value="2">Pen 3</option>
+                                    <option value="3">Pen 4</option>
+                                </select>
+                            </label>
+                        </div>
+                        <p id="stack-note" class="pattern-note" style="display: none"></p>
                     </div>
                 </section>
 

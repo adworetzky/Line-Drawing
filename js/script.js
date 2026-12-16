@@ -14,6 +14,7 @@
     let autoGenTimer = null;
     let autoGenDelay = 300; // Adaptive delay for auto-generate
     let contentRect = null; // Area of the canvas covered by the photo, inside the margin
+    let photoPlace = null; // Where the whole photo sits on the canvas (px), before the margin clip
     let paperReady = false;
     // 'photo' traces an image; 'pattern' draws a generated pattern (no image needed).
     let mode = 'photo';
@@ -355,6 +356,7 @@
         var drawW = dim.widthPx - margin * 2;
         var drawH = dim.heightPx - margin * 2;
 
+        photoPlace = null;
         if (usePhoto) {
             drawPhoto(ctx, img, dim, margin, drawW, drawH);
         } else {
@@ -400,6 +402,7 @@
         ctx.clip();
         ctx.drawImage(img, x, y, imgW, imgH);
         ctx.restore();
+        photoPlace = { x: x, y: y, w: imgW, h: imgH };
 
         // The drawable area is where the photo and the margin box overlap.
         var cx0 = Math.max(margin, x);
@@ -1638,7 +1641,9 @@
         if (fresh) baseDrawing = null;
         var ko = knockoutSettings();
         var lab = labelSettings();
-        if (!ko.on && !lab.on && !baseDrawing) {
+        var st = stackSettings();
+        if (!st.on) showStackNote('');
+        if (!ko.on && !lab.on && !st.on && !baseDrawing) {
             if (fresh) cleanupDrawing(true);
             return Promise.resolve();
         }
@@ -1646,10 +1651,19 @@
         return fontReady.then(function () {
             if (token !== decorToken || !liveGroups().length) return;
             if (baseDrawing) restoreDrawing(baseDrawing);
-            if (!ko.on && !lab.on) {
+            if (!ko.on && !lab.on && !st.on) {
                 baseDrawing = null;
             } else {
                 if (!baseDrawing) baseDrawing = snapshotDrawing();
+                // The pattern goes in first, so the text knockout cuts it too.
+                if (st.on) {
+                    try {
+                        applyStack(st);
+                    } catch (e) {
+                        console.error('Pattern behind error:', e);
+                        showNotice('The pattern behind could not be drawn: ' + (e.message || e));
+                    }
+                }
                 try {
                     if (ko.on) applyKnockout(ko);
                     if (lab.on) applyLabel(lab);
@@ -1683,6 +1697,297 @@
         panel.addEventListener('input', decorChanged);
         panel.addEventListener('change', decorChanged);
         decorChanged();
+    }
+
+    // ── Pattern behind the photo (layer stacking with hidden lines) ──
+    // A pattern fills the sheet behind the photo drawing. Its lines are cut away where
+    // the figure is, so the figure reads as solid. The figure's shape comes from the
+    // photo's cut-out (Remove background) or, without one, from the drawing's outline.
+    var STACK_KEY = 'ld-stack';
+    var stack = { gen: 'ridges', params: {}, seed: 2718 };
+    var stackPatternCache = { key: null, lines: null };
+    var stackMaskCache = { key: null, mask: null, how: '' };
+
+    function stackGens() {
+        return Object.keys(Patterns.GENERATORS).filter(function (g) {
+            return !Patterns.GENERATORS[g].img;
+        });
+    }
+
+    function stackSettings() {
+        if (!stack.params[stack.gen]) stack.params[stack.gen] = Patterns.defaults(stack.gen);
+        return {
+            on: mode === 'photo' && !!readOption('opt-stack-on'),
+            gen: stack.gen,
+            params: stack.params[stack.gen],
+            seed: stack.seed,
+            shape: readOption('opt-stack-shape') || 'auto',
+            gap: +readOption('opt-stack-gap') || 0,
+            outline: !!readOption('opt-stack-outline'),
+            pen: readOption('opt-stack-pen') || 'last'
+        };
+    }
+
+    function showStackNote(text) {
+        var el = $('stack-note');
+        if (!el) return;
+        el.textContent = text;
+        el.style.display = text ? '' : 'none';
+    }
+
+    // The figure's mask, from the cut-out if there is one, else from the drawing.
+    function stackMask(st) {
+        var dim = canvasDim;
+        var k = dim.dpi / 25.4;
+        var W = dim.widthMm;
+        var H = dim.heightMm;
+        var img = $('source-img');
+        var page = pageBox();
+        var mask = null;
+        var how = '';
+        if (st.shape !== 'lines' && photoPlace && img && img.naturalWidth) {
+            var place = {
+                x: photoPlace.x / k,
+                y: photoPlace.y / k,
+                w: photoPlace.w / k,
+                h: photoPlace.h / k
+            };
+            var key = JSON.stringify([img.src.slice(-80), img.naturalWidth, place, page, st.gap, W, H]);
+            if (stackMaskCache.key === key && stackMaskCache.how === 'cutout') {
+                mask = stackMaskCache.mask;
+            } else {
+                mask = Stack.fromCutout(img, place, page, W, H, st.gap);
+                stackMaskCache = { key: key, mask: mask, how: 'cutout' };
+            }
+            if (mask) how = 'cutout';
+        }
+        if (!mask) {
+            var paths = [];
+            liveGroups().forEach(function (g) {
+                if (!g.visible) return;
+                g.children.forEach(function (p) {
+                    if (p.segments && !p.data.decor && !p.data.stack) paths.push(p);
+                });
+            });
+            if (stackMaskCache.how === 'lines' && stackMaskCache.key === baseDrawing && baseDrawing) {
+                mask = stackMaskCache.mask;
+            } else {
+                mask = Stack.fromDrawing(paths, k, W, H, 2.5, st.gap);
+                stackMaskCache = { key: baseDrawing, mask: mask, how: 'lines' };
+            }
+            if (mask) how = 'lines';
+        }
+        return { mask: mask, how: how };
+    }
+
+    // Put the pattern's lines (mm) on the canvas, in their pen's group.
+    function addStackLines(lines, pen) {
+        var k = canvasDim.dpi / 25.4;
+        var pens = penCount();
+        var p = Math.min(pens - 1, pen);
+        var groupName = pens > 1 ? 'Pen ' + (p + 1) : 'Pattern';
+        var colors = penColors();
+        var g = liveGroups().find(function (x) {
+            return x.name === groupName;
+        });
+        if (!g) {
+            g = new paper.Group();
+            g.name = groupName;
+            g.strokeColor = colors[pens > 1 ? p : 0];
+            g.strokeWidth = penWidthPx(canvasDim.dpi);
+            // Behind the drawing, and first in the layer list.
+            paper.project.activeLayer.insertChild(0, g);
+        }
+        var width = penWidthPx(canvasDim.dpi);
+        var made = lines.map(function (l) {
+            var path = new paper.Path({
+                segments: l.map(function (q) {
+                    return [q[0] * k, q[1] * k];
+                }),
+                insert: false
+            });
+            path.strokeColor = g.strokeColor || colors[0];
+            path.strokeWidth = width;
+            path.strokeCap = 'round';
+            path.strokeJoin = 'round';
+            path.strokeScaling = true;
+            path.data = { stack: true, fixedPen: pen, layer: -1, layerName: 'Pattern' };
+            return path;
+        });
+        g.insertChildren(0, made);
+    }
+
+    function applyStack(st) {
+        var page = pageBox();
+        if (page.w < 5 || page.h < 5) return;
+        var box = { x: page.x, y: page.y, w: page.w, h: page.h };
+        var key = JSON.stringify([st.gen, st.params, st.seed, box]);
+        if (stackPatternCache.key !== key) {
+            stackPatternCache = {
+                key: key,
+                lines: Patterns.generate(st.gen, st.params, st.seed, box).lines
+            };
+        }
+        var found = stackMask(st);
+        var mask = found.mask;
+        var lines = stackPatternCache.lines;
+        if (mask) lines = Stack.hide(lines, mask, Patterns.rdp, 0.3);
+        lines = Patterns.order(lines);
+        // 'last' sits on the highest pen; it follows the pen count down.
+        var pen = st.pen === 'last' ? 3 : parseInt(st.pen) || 0;
+        addStackLines(lines, pen);
+        if (st.outline && mask) {
+            var edge = Decor.outline(mask).map(function (l) {
+                return Patterns.rdp(l, 0.05);
+            });
+            addDecorLines(edge, darkestPen(), 'Figure outline');
+        }
+        var note;
+        if (!mask) {
+            note = 'No figure found yet, so the whole pattern shows.';
+        } else if (mask.coverage > 0.85) {
+            note =
+                'The figure covers almost the whole sheet, so little of the pattern shows. ' +
+                'Turn on Remove background in Source image to cut out the subject.';
+        } else if (found.how === 'cutout') {
+            note = 'Lines behind the cut-out from Remove background are hidden.';
+        } else if (st.shape === 'cutout') {
+            note =
+                'This photo has no cut-out yet, so the drawing\'s outline is used. ' +
+                'Turn on Remove background in Source image for a cleaner edge.';
+        } else {
+            note =
+                'Lines behind the drawing\'s outline are hidden. For a cleaner edge, turn on ' +
+                'Remove background in Source image.';
+        }
+        showStackNote(note);
+    }
+
+    function saveStackState() {
+        try {
+            localStorage.setItem(
+                STACK_KEY,
+                JSON.stringify({
+                    gen: stack.gen,
+                    params: stack.params,
+                    seed: stack.seed,
+                    shape: readOption('opt-stack-shape'),
+                    gap: readOption('opt-stack-gap'),
+                    outline: !!readOption('opt-stack-outline'),
+                    pen: readOption('opt-stack-pen')
+                })
+            );
+        } catch (e) {
+            /* ignore */
+        }
+    }
+
+    function syncStackUI() {
+        $('opt-stack-gen').innerHTML = stackGens()
+            .map(function (g) {
+                return (
+                    '<option value="' +
+                    g +
+                    '"' +
+                    (g === stack.gen ? ' selected' : '') +
+                    '>' +
+                    escapeXml(Patterns.GENERATORS[g].name) +
+                    '</option>'
+                );
+            })
+            .join('');
+        $('opt-stack-preset').innerHTML =
+            '<option value="">Choose a preset…</option>' +
+            Patterns.PRESETS.filter(function (p) {
+                return p[1] === stack.gen;
+            })
+                .map(function (p) {
+                    return '<option value="' + escapeXml(p[0]) + '">' + escapeXml(p[0]) + '</option>';
+                })
+                .join('');
+        $('opt-stack-seed').value = stack.seed;
+        if (!stack.params[stack.gen]) stack.params[stack.gen] = Patterns.defaults(stack.gen);
+        buildParamControls($('stack-params'), stack.gen, stack.params[stack.gen]);
+    }
+
+    function stackChanged() {
+        $('stack-options').style.display = readOption('opt-stack-on') ? '' : 'none';
+        saveStackState();
+        decorChanged();
+    }
+
+    function setupStack() {
+        try {
+            var saved = JSON.parse(localStorage.getItem(STACK_KEY) || 'null');
+            if (saved) {
+                if (Patterns.GENERATORS[saved.gen] && !Patterns.GENERATORS[saved.gen].img)
+                    stack.gen = saved.gen;
+                stack.params = saved.params || {};
+                stack.seed = Math.abs(parseInt(saved.seed)) || 0;
+                if (saved.shape) $('opt-stack-shape').value = saved.shape;
+                if (saved.gap != null) setControlValue('opt-stack-gap', saved.gap);
+                $('opt-stack-outline').checked = !!saved.outline;
+                if (saved.pen) $('opt-stack-pen').value = saved.pen;
+            }
+        } catch (e) {
+            /* ignore a damaged saved state */
+        }
+        // Each pattern starts from the settings it has in Pattern mode.
+        stackGens().forEach(function (g) {
+            var base = Object.assign(Patterns.defaults(g), pattern.params[g] || {});
+            stack.params[g] = Object.assign(base, stack.params[g] || {});
+        });
+        syncStackUI();
+
+        var panel = $('panel-stack');
+        panel.addEventListener('input', function (e) {
+            if (e.target.closest('#stack-params')) {
+                if (readParamChange(e, stack.params[stack.gen])) {
+                    if (e.target.tagName === 'SELECT')
+                        showParamsFor($('stack-params'), stack.gen, stack.params[stack.gen]);
+                    stackChanged();
+                }
+                return;
+            }
+            if (e.target.id === 'opt-stack-gen' || e.target.id === 'opt-stack-preset') return;
+            if (e.target.id === 'opt-stack-seed') return;
+            stackChanged();
+        });
+        panel.addEventListener('change', function (e) {
+            var id = e.target.id;
+            if (e.target.closest('#stack-params')) {
+                if (e.target.type === 'checkbox' && readParamChange(e, stack.params[stack.gen]))
+                    stackChanged();
+                return;
+            }
+            if (id === 'opt-stack-gen') {
+                stack.gen = e.target.value;
+                syncStackUI();
+                stackChanged();
+            } else if (id === 'opt-stack-preset') {
+                var p = Patterns.PRESETS.find(function (q) {
+                    return q[0] === e.target.value;
+                });
+                if (!p) return;
+                stack.gen = p[1];
+                stack.params[p[1]] = Object.assign(Patterns.defaults(p[1]), p[2]);
+                syncStackUI();
+                $('opt-stack-preset').value = p[0];
+                stackChanged();
+            } else if (id === 'opt-stack-seed') {
+                stack.seed = Math.abs(parseInt(e.target.value)) || 0;
+                e.target.value = stack.seed;
+                stackChanged();
+            } else if (e.target.type === 'checkbox' || e.target.tagName === 'SELECT') {
+                stackChanged();
+            }
+        });
+        $('btn-stack-reseed').addEventListener('click', function () {
+            stack.seed = Math.floor(Math.random() * 99999);
+            $('opt-stack-seed').value = stack.seed;
+            stackChanged();
+        });
+        $('stack-options').style.display = readOption('opt-stack-on') ? '' : 'none';
     }
 
     // ── Patterns ──
@@ -3462,6 +3767,11 @@
         setupCleanup();
         setupPens();
         setupDecor();
+        try {
+            setupStack();
+        } catch (e) {
+            console.error('Pattern behind setup error:', e);
+        }
         setupAutoGenerate();
         setupModeSwitch();
 
