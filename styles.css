@@ -703,6 +703,41 @@ body.dark .segmented::before {
     border-color: var(--primary-bg);
     color: var(--primary-text);
 }
+/* Ripple style: the centers placed on the photo */
+.ripple-centers {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-bottom: 12px;
+    margin-bottom: 4px;
+    border-bottom: 1px solid var(--border);
+}
+.ripple-centers-head {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-primary);
+}
+.ripple-centers-head span:last-child {
+    color: var(--text-tertiary);
+    font-weight: 400;
+}
+.ripple-centers-btns {
+    display: flex;
+    gap: 6px;
+}
+.ripple-centers-btns .ld-btn {
+    flex: 1 1 0;
+}
+.ripple-centers-btns .ld-btn.active {
+    background: var(--primary-bg);
+    border-color: var(--primary-bg);
+    color: var(--primary-text);
+}
+#ripple-centers-note:empty {
+    display: none;
+}
 .seed-row {
     display: flex;
     gap: 6px;
