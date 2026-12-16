@@ -1,232 +1,201 @@
 # Line Drawing Studio
 
-A browser-based tool for pen plotter drawings. It turns photographs into line drawings (contours, loose hand-drawn sketches, single-line squiggles and spirals, stippling, hatching) and also generates patterns from scratch: flow fields, ridgelines, moiré rings, harmonographs, Truchet tiles and single-stroke lettering. Sizes are in millimeters, drawings can be split across up to three pens, and everything runs client-side with no server required.
+A browser-based tool for pen plotter drawings. **Photo mode** turns a photograph into a plottable line drawing: contours, hand-drawn sketches, ripple rings, color layers, one-line drawings and stippling. **Pattern mode** generates drawings from scratch: flow fields, ridgelines, moiré rings, harmonographs, Truchet tiles and single-stroke lettering. Sizes are in millimeters (or inches), drawings can be split across up to four pens, and everything runs in the browser with no server.
 
 Plotter studio, which used to be a separate tool, now lives here as Pattern mode.
 
-**Sketch** (Photo mode > Render mode) makes drawings that read as done by hand. A small neural network trained to draw from photos (Informative Drawings, run in your browser) first decides which lines an artist would put down. Sketch then judges those lines: it keeps long, confident ones and the dark small marks that carry a likeness (eyes, mouth), and suggests texture such as hair or brickwork with a few lines instead of all of them. Busy photos such as a facade are cut down to their long, structural lines. Each kept line is redrawn by hand: simplified, wobbling a little, overshooting at its ends and corners. Line weight is plotted, not just previewed: the outer silhouette gets two or three passes hugging the line so the pen lays down one bold, tapering stroke, main lines get one, and fine inner detail stays a single light line. Choosing Sketch also sets the pen width to 0.5 mm, like a felt-tip, unless you've already changed it. Styles: **Loose sketch** (construction lines, crude but lifelike), **Clean contour** (confident outlines) and **Flow** (the older, model-free strokes along the photo's flow). Controls: Detail (the size the model sees; higher is slower), Simplicity, Looseness, Line weight, Passes, Declutter, Hatching, and Reshuffle. Each AI style downloads a 9.3 MB model the first time it is used; drawing takes about 10 seconds on a laptop. With 2 or 3 pens and "By layer", main lines, fine lines and shading each get their own pen.
+[Try it out](https://adworetzky.github.io/Line-Drawing/)
 
-**Fully responsive** — works on desktop, tablet, and mobile.
+## Example output
 
-[Try it out!](https://adworetzky.github.io/Line-Drawing/)
-
-## Example Output
-
-**Portrait** — contour lines with Catmull-Rom smoothing on paper texture:
+**Portrait:** contour lines with Catmull-Rom smoothing on paper texture.
 
 ![Portrait line drawing](output/download%20(5).png)
 
-**Architecture** — Bradbury Building rendered with brightness threshold detection:
+**Architecture:** the Bradbury Building rendered with brightness threshold detection.
 
 ![Architecture line drawing](output/download.png)
 
-## Getting Started
+## Getting started
 
-### Prerequisites
+Any modern browser works (Chrome, Firefox, Edge, Safari). WebGL is used when it is there.
 
-A modern web browser with WebGL support (Chrome, Firefox, Edge, Safari).
+To run it locally, serve the folder over HTTP:
 
-### Running the App
+```bash
+git clone https://github.com/adworetzky/Line-Drawing.git
+cd Line-Drawing
+python3 -m http.server 8000   # or: npx serve .
+```
 
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/adworetzky/Line-Drawing.git
-   cd Line-Drawing
-   ```
+Then open `http://localhost:8000`. Opening `index.html` straight from disk (`file://`) won't work, because the browser blocks the OpenCV WebAssembly module there.
 
-2. Serve the files with any static HTTP server:
-   ```bash
-   # Python
-   python3 -m http.server 8000
-
-   # Node.js (npx)
-   npx serve .
-
-   # VS Code — use the "Live Server" extension
-   ```
-
-3. Open `http://localhost:8000` in your browser.
-
-> **Note:** Opening `index.html` directly via `file://` will not work due to browser CORS restrictions on the OpenCV WASM module.
-
-### Basic Workflow
+### Basic workflow
 
 1. **Choose Photo or Pattern** at the top of the settings. In Pattern mode, pick a pattern, a preset and a seed, then skip to Generate.
-2. **Load an image** — Drag and drop onto the source panel, or click to browse. The image appears as a semi-transparent overlay on the canvas so you can preview the composition.
-3. **Position the image** — Use the Fit Mode selector to choose how the image fills the canvas (Contain, Cover, or Manual). In Manual mode, adjust scale and position with sliders.
-4. **Pick a preset** — Choose Sketch, Technical, Hatched, Minimal, or Bold from the dropdown at the top of the sidebar, or dial in your own settings.
-5. **Generate** — Click the **Generate** button (or enable **Auto** to regenerate on every parameter change).
-6. **Edit** — Use the toolbar to select, move, or erase individual paths.
-7. **Export** — Save as PNG or SVG using the buttons in the top-right corner.
+2. **Load a photo** by dropping it on the source panel or clicking to browse. It shows faintly on the canvas so you can line up the composition. **Remove background (AI)** cuts the subject out of its background.
+3. **Position it** with Fit mode: Contain, Cover or Manual (scale and position sliders).
+4. **Pick a preset** or a render mode, then tune the settings.
+5. **Generate**, or turn on **Auto** to redraw whenever a setting changes.
+6. **Edit** individual strokes with the toolbar.
+7. **Export** as SVG, PNG, G-code or a multi-color SVG.
 
-## Features
+## Photo mode
+
+### Render modes
+
+| Mode | What it draws |
+|------|---------------|
+| **Contour lines** | Lines along brightness levels or edges (brightness threshold, Canny edges or adaptive threshold), with optional hatching for tone |
+| **Sketch (hand-drawn)** | Drawings that read as done by hand (see below) |
+| **Ripple (rings from points)** | Topographic rings spreading from points you place on the photo; lines bunch up in the darks |
+| **Color layers** | Each pen draws warped rows of lines only where its color sits in the photo |
+| **Blind contour (one line)** | The whole picture as a single continuous line |
+| **Stippling (dots)** | Dots, weighted toward the darks or spread evenly |
+| **Squiggle (one line)** | Rows of wiggles joined into one line, wiggling more in the darks |
+| **Spiral (one line)** | One spiral line, like a record groove, that wiggles more in the darks |
 
 ### Presets
 
-Five built-in parameter presets for quick starting points:
+Sketch, Soft, Technical, Hatched, Minimal and Bold set up the photo settings in one click. Changing any setting afterwards switches the preset back to Custom, and you can save your own presets in the browser.
 
-| Preset | Description |
-|--------|-------------|
-| **Sketch** | Loose, hand-drawn feel with moderate simplification and light weight variation |
-| **Technical** | Dense, precise contours using Canny edge detection with no smoothing |
-| **Hatched** | Contour lines plus cross-hatching for tonal shading |
-| **Minimal** | Just a few contour levels with heavy simplification for clean output |
-| **Bold** | Many levels with thick, weight-varied strokes for dramatic results |
+### Contour lines
 
-Selecting any preset populates all controls. Changing any control afterward switches the preset dropdown back to "Custom".
+- **Edge detection:** brightness threshold, Canny edges or adaptive threshold, with the number of contour levels, low and high thresholds and minimum contour size. **Auto settings** and **Auto-tune coverage** pick values from the photo.
+- **Line optimization:** Ramer-Douglas-Peucker, Visvalingam-Whyatt or radial distance simplification, then Catmull-Rom, geometric, continuous or no smoothing.
+- **Hatching:** parallel, cross-hatch or triple-hatch lines that only fill areas darker than the cutoff, with spacing and angle controls.
+- **GPU acceleration:** grayscale, thresholding, Sobel edges and blur run as WebGL shaders, with a CPU fallback.
 
-### Image Positioning & Preview
+### Sketch
 
-The source image appears as a semi-transparent overlay on the canvas before generating, allowing you to preview and adjust the composition:
+A small neural network trained to draw from photos (Informative Drawings, run in your browser) first decides which lines an artist would put down. Sketch then judges those lines: it keeps long, confident ones and the small dark marks that carry a likeness (eyes, mouth), and suggests texture such as hair or brickwork with a few lines instead of all of them. Busy photos such as a facade are cut down to their long, structural lines. Each kept line is redrawn by hand: simplified, wobbling a little and overshooting at its ends and corners.
 
-| Feature | Description |
-|---------|-------------|
-| **Image Overlay** | Source image visible at 50% opacity by default. Toggle on/off with the image icon in the toolbar. |
-| **Fit Mode** | Choose how the image fills the canvas:<br>• **Contain** — Fits entire image within canvas (letterbox/pillarbox)<br>• **Cover** (default) — Fills entire canvas, cropping edges if needed<br>• **Manual** — Custom scale and position controls |
-| **Manual Controls** | When Manual mode is selected:<br>• **Scale** — 10% to 300% of base size<br>• **Position X/Y** — -100% to 100% offset for precise positioning<br>• **Reset** — Restore default position and scale |
+Line weight is plotted, not just previewed. The outer silhouette gets two or three passes hugging the line so the pen lays down one bold, tapering stroke, main lines get one, and fine inner detail stays a single light line. Choosing Sketch sets the pen width to 0.5 mm, like a felt-tip, unless you've already changed it.
 
-Changes to fit mode or manual controls update the preview in real-time, so the generated line drawing matches your intended composition.
+- **Styles:** Loose sketch (AI), Clean contour (AI) and Flow (strokes along the photo's flow, no download).
+- **Controls:** Detail, Simplicity, Looseness, Line weight, Passes, Declutter, Hatching, plus Stroke length and Flow detail for the Flow style.
+- **Pens:** with 2 or more pens and "By layer", main lines, fine lines and shading each get their own pen.
 
-### Image Processing
+Each AI style downloads a 9.3 MB model the first time it's used. Drawing takes about 10 seconds on a laptop.
 
-| Feature | Description |
-|---------|-------------|
-| **Brightness Threshold** | Generates iso-brightness contour lines at multiple levels |
-| **Canny Edge Detection** | Uses OpenCV's Canny algorithm for sharp edge detection |
-| **Adaptive Threshold** | Applies locally adaptive thresholding for uneven lighting |
-| **GPU Acceleration** | WebGL shaders handle grayscale conversion, thresholding, Sobel edge detection, and Gaussian blur on the GPU. Falls back to CPU automatically if WebGL is unavailable. |
+### Ripple
 
-### Cross-Hatching
+Tap the drawing to add a ring center, drag one to move it, and tap it to remove it. Rings are packed tightly in the dark parts of the photo and spread out in the light parts. Controls: line spacing in darks (0.8 mm by default), spacing in lights, contrast, leave lights blank, soften photo, wobble, and drop strokes under a set length. Ripple works with Pattern behind.
 
-Optional brightness-adaptive hatching for tonal shading (ideal for pen plotters):
+### Color layers
 
-- **Parallel** — Single-direction hatch lines
-- **Cross-hatch** — Two perpendicular passes; the second pass only activates in darker areas
-- **Triple-hatch** — Three passes at 60° offsets; each successive pass targets progressively darker tones
+The look of PlotMaker (2021): every pen draws rows of lines across the photo, warped by noise, and each pen's lines only run where the photo has that pen's color, so the drawing breaks into flat fields of color.
 
-Controls: line spacing (3–24 px), angle (0–175°), and brightness cutoff (40–240).
+- **Separate by:** ink channels (CMYK), match pen colors, or light to dark.
+- **Coverage:** a band around each color (as in PlotMaker) or fill above a level.
+- **Controls:** band width, level, keep light areas blank, line spacing, warp and warp scale, lift, pen drift, angle and smoothing.
+- Switching to color layers sets the pens to pure CMYK inks.
 
-### Line Optimization
+## Pattern mode
 
-Three simplification algorithms to control output complexity:
+Generators: **Flow field**, **Ridgelines**, **Moiré rings**, **Harmonograph**, **Truchet tiles**, **Lettering** (single-stroke type), **Squiggle** and **Spiral**. Each has its own settings, a set of presets (such as Contour drift, Low hills, Moiré pair, Rose knot, Chord maze and Poster type) and a seed. **New seed** gives a fresh variation with the same settings.
 
-- **Ramer-Douglas-Peucker** — Classic recursive simplification that removes points deviating less than a tolerance from a line segment. Good general-purpose choice.
-- **Visvalingam-Whyatt** — Area-based simplification that removes points contributing the least triangle area. Produces smoother results on organic shapes.
-- **Radial Distance** — Fast distance-based filtering that collapses nearby points. Best for reducing density without altering overall shape.
+## Pens and style
 
-Adjustable tolerance controls how aggressively points are removed (0 = no simplification, 20 = maximum).
+- **Appearance:** light or dark interface.
+- **Pen width** in mm, used for the preview and the exports.
+- **Pens:** 1 to 4. Pick colors by hand, take them **from the photo**, **shuffle** them, or set **CMYK**.
+- **Split between pens:** take turns, top to bottom bands, soft regions (the default), or by layer.
+- **Weight variation** thickens strokes where the photo is darker.
+- **Background:** white, cream, kraft or black paper, transparent, or a custom color. **Ink preview** shows how the pen colors will look on that paper.
 
-### Smoothing
+## Pattern behind
 
-Four smoothing modes applied after simplification via Paper.js:
+A pattern from Pattern mode sits behind the photo drawing, and its lines stop at the figure so the figure reads as solid, like the "occult" plugin for vpype.
 
-- **Catmull-Rom** — Spline interpolation that passes through all control points. Adjustable tension from -1 to 1.
-- **Geometric** — Smoothing based on geometric relationships between segments.
-- **Continuous** — Ensures continuous curvature across the path.
-- **None (Angular)** — Keeps simplified points as-is with straight segments.
+- **Figure shape:** the cut-out from Remove background, or the outline of the drawing itself. It works best with Remove background on.
+- **Gap around the figure** in mm, and an optional **outline** of the figure.
+- **Pen:** the pen the pattern is drawn with. **Keep this pen for the pattern only** (on by default) stops the figure's strokes from landing on that pen, so the pattern's color never shows up inside the figure. This applies when the drawing has 2 or more pens, outside color layers.
 
-### Style & Weight Variation
+## Text and label
 
-- **Stroke width** — 0.1 px to 5 px
-- **Stroke color** — Any color via the color picker
-- **Weight variation** — 0 to 3x. Varies stroke width per path based on the brightness of the underlying image: darker areas produce thicker strokes, lighter areas stay thin. Set to 0 for uniform width.
-- **Background** — Paper texture, white, transparent, or a custom color
+- **Text knockout:** big type over the drawing. Lines can stop at the letters, run only inside them, or be outlined. Fonts include Anton, Archivo Black, DM Serif Display, Space Mono, Inter and Georgia, with size, position, rotation, line spacing and gap controls.
+- **Plot label:** a small hand-lettered label in a corner or up the right side, drawn with the darkest pen or one you pick. `{title}`, `{date}`, `{size}`, `{pens}` and `{seed}` fill themselves in.
 
-### Output Dimensions & Margins
+## Plot cleanup
 
-- **Paper presets** — Letter, Tabloid, A4, A3, square formats, and custom sizes up to 48 inches
-- **DPI** — 72 (preview), 96 (screen), 150 (draft), 300 (print)
-- **Orientation** — Portrait / Landscape toggle swaps width and height
-- **Margin** — 0 to 2 inches of inset margin. The image is drawn within the margin boundary, leaving a clean border for plotter safe areas and framing.
+On by default. Before you export, it drops tiny specks, joins strokes whose ends touch, lets strokes draw in either direction and reorders them to cut pen travel. Strokes only join others on the same pen, width and color, so pen layers stay separate. The statistics show the plot time before cleanup next to the time after.
 
-### Auto-Generate
+## Output
 
-Enable the **Auto** checkbox next to the Generate button to automatically regenerate the drawing whenever any parameter changes (debounced at 600 ms). Useful for live-tuning settings.
-
-### Interactive Editor
-
-| Tool | Shortcut | Description |
-|------|----------|-------------|
-| **Select** | `V` | Click to select paths. Drag to move them. Press `Delete` to remove. |
-| **Pan** | `H` | Click and drag to pan the canvas view. |
-| **Eraser** | `E` | Click or drag over paths to delete them. |
-| **Undo** | `Ctrl+Z` | Revert the last editing action (up to 50 steps). |
-| **Redo** | `Ctrl+Y` | Reapply a reverted action. |
-| **Zoom In** | `+` | Zoom into the canvas. |
-| **Zoom Out** | `-` | Zoom out of the canvas. |
-| **Fit to View** | `0` | Reset zoom to fit the drawing in the viewport. |
-
-### Pen Plotter Statistics
-
-After generating, the Statistics panel shows:
-
-| Stat | Description |
-|------|-------------|
-| **Est. Plot Time** | Estimated plotting duration based on drawing speed (40 mm/s), travel speed (150 mm/s), and pen-lift time (0.2 s) |
-| **Draw Distance** | Total pen-down path length in metres |
-| **Travel Distance** | Total pen-up movement between paths in metres |
-| **Pen Lifts** | Number of pen up/down cycles |
-
-Paths are sorted using greedy nearest-neighbor within each group to minimize travel distance.
-
-### Layer Management
-
-Each contour threshold level (and hatching, if enabled) is rendered as a separate layer. The right sidebar shows all layers with:
-
-- Visibility toggles (click the circle icon to show/hide a level)
-- Selection highlighting
-- Live statistics
+- **Paper presets** from A5 to 18 x 24 in, plus custom sizes, in millimeters or inches, portrait or landscape.
+- **Margin** in mm keeps a clean border for the plotter's safe area.
+- **DPI** sets the screen and PNG resolution: 72, 96, 150 or 300.
 
 ### Export
 
-- **PNG** — Rasterized export at full canvas resolution with a timestamped filename.
-- **SVG** — Vector export with physical dimensions (inches) embedded so pen plotters interpret real-world size. Uses Blob URLs for reliable large-file downloads.
+| Button | What you get |
+|--------|--------------|
+| **SVG** | A plotter-ready SVG at its real size in mm. Each pen or layer is its own Inkscape layer, so the AxiDraw extension, vpype and Saxi can plot and swap pens per layer. |
+| **PNG** | The full page at the chosen DPI, on the paper color. |
+| **G-code** | Pen-up and pen-down moves in mm, with curves flattened to straight moves. |
+| **Multi-color** | One SVG with the drawing's layers spread over up to three pen layers (light, mid, dark). |
 
-## Responsive Design
+### Statistics
 
-The app adapts to different screen sizes:
+After generating, the statistics panel shows total paths and points, render time, estimated plot time (at 40 mm/s drawing, 150 mm/s travel and 0.2 s per pen lift), draw and travel distance, and the number of pen lifts.
 
-| Breakpoint | Behavior |
-|------------|----------|
-| **> 1100 px** | Full three-column layout: left sidebar, canvas, right sidebar |
-| **768–1100 px** | Two-column: left sidebar + canvas. Right sidebar hidden. |
-| **< 768 px** | Mobile: sidebars collapse into a slide-out drawer toggled by the hamburger menu. Touch-friendly controls. Generate button in the toolbar. |
-| **< 480 px** | Full-width drawer. Title hidden. Only SVG export shown. |
+## Editing
 
-## Project Structure
+| Tool | Shortcut | What it does |
+|------|----------|--------------|
+| **Select** | `V` | Click strokes to select them, drag to move them, `Delete` to remove them |
+| **Pan** | `H` | Drag to move around the canvas |
+| **Eraser** | `E` | Click or drag over strokes to delete them |
+| **Undo / Redo** | `Ctrl+Z` / `Ctrl+Y` | Up to 50 steps |
+| **Zoom** | `+` / `-` / `0` | Zoom in, zoom out, fit to view |
+
+The Layers panel lists each layer with a visibility toggle.
+
+## Screen sizes
+
+| Width | Layout |
+|-------|--------|
+| **Over 1100 px** | Settings on the left, canvas, layers and statistics on the right |
+| **768 to 1100 px** | Settings and canvas; the right sidebar is hidden |
+| **Under 768 px** | Settings slide out as a drawer from the menu button; two-row toolbar |
+| **Under 480 px** | Full-width drawer; pinch to zoom instead of the zoom buttons |
+
+## Project structure
 
 ```
 Line-Drawing/
-├── index.html            # Application layout
-├── styles.css            # Light and dark responsive UI styles
+├── index.html          # Layout and UI
+├── styles.css          # Light and dark responsive styles
 ├── js/
-│   ├── script.js         # Main application controller
-│   ├── LineRender.js     # Processing pipeline (contours, hatching, simplification, rendering)
-│   ├── editor.js         # Interactive editing tools and undo/redo
-│   ├── gpu.js            # WebGL shader-based GPU processing
-│   ├── simplify.js       # Ramer-Douglas-Peucker algorithm (third-party)
-│   └── opencv.js         # OpenCV.js WASM module
-├── assets/               # Sample images and paper texture
-└── output/               # Example output images
+│   ├── script.js       # Main controller: UI, presets, pens, image loading, export
+│   ├── LineRender.js   # Contours, hatching, simplification, rendering, plot time estimate
+│   ├── patterns.js     # Pattern generators, presets and pen splits
+│   ├── sketch.js       # Sketch style
+│   ├── lineart.js      # Runs the line-art models in models/
+│   ├── ripple.js       # Ripple rings and the ring-center tool
+│   ├── colorlayers.js  # Color layers and pen palettes
+│   ├── stack.js        # Pattern behind: figure mask and hidden lines
+│   ├── decor.js        # Text knockout and plot label
+│   ├── cleanup.js      # Plot cleanup pass
+│   ├── editor.js       # Select, pan, erase, undo and redo
+│   ├── gpu.js          # WebGL image processing with CPU fallback
+│   ├── simplify.js     # Ramer-Douglas-Peucker (third-party)
+│   └── opencv.js       # OpenCV WebAssembly loader (third-party)
+├── models/             # Informative Drawings line-art models (ONNX)
+├── assets/             # Sample images and paper texture
+└── output/             # Example output images
 ```
 
-## Technology Stack
+## Technology
 
-- **[Paper.js](http://paperjs.org/)** — Vector graphics rendering and SVG export
-- **[OpenCV.js](https://docs.opencv.org/4.x/d5/d10/tutorial_js_root.html)** — Image processing and contour detection (compiled to WebAssembly)
-- **[Simplify.js](https://mourner.github.io/simplify-js/)** — High-performance polyline simplification
-- **WebGL** — GPU-accelerated image processing via custom GLSL shaders
-- **Vanilla JS/HTML/CSS** — No build tools or frameworks required
-
-## Browser Support
-
-| Browser | Status |
-|---------|--------|
-| Chrome 90+ | Fully supported |
-| Firefox 90+ | Fully supported |
-| Edge 90+ | Fully supported |
-| Safari 15+ | Supported (WebGL may vary) |
-| Mobile Chrome/Safari | Supported (responsive layout) |
+- **[Paper.js](http://paperjs.org/)** for vector drawing and SVG export
+- **[OpenCV.js](https://docs.opencv.org/4.x/d5/d10/tutorial_js_root.html)** for contour detection (WebAssembly, loaded the first time a photo is traced)
+- **[ONNX Runtime Web](https://onnxruntime.ai/)** for Sketch's line-art models
+- **[@imgly/background-removal](https://github.com/imgly/background-removal-js)** for Remove background (downloaded on first use)
+- **[Simplify.js](https://mourner.github.io/simplify-js/)** for polyline simplification
+- **WebGL** shaders for image processing
+- Vanilla JS, HTML and CSS, with no build step
 
 ## License
 
