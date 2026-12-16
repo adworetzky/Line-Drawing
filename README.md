@@ -8,13 +8,14 @@ Plotter studio, which used to be a separate tool, now lives here as Pattern mode
 
 ## Example output
 
-**Portrait:** contour lines with Catmull-Rom smoothing on paper texture.
+Made on the live site from the sample photos in `assets/`, on A4, mostly with default settings.
 
-![Portrait line drawing](output/download%20(5).png)
-
-**Architecture:** the Bradbury Building rendered with brightness threshold detection.
-
-![Architecture line drawing](output/download.png)
+| | | |
+|:-:|:-:|:-:|
+| ![Sketch, Clean contour](examples/sketch-clean-contour.png) | ![Sketch of the Bradbury Building](examples/sketch-building.png) | ![Ripple](examples/ripple.png) |
+| **Sketch**, Clean contour, Remove background on | **Sketch**, Clean contour, Bradbury Building | **Ripple**, one center on the mouth |
+| ![Color layers](examples/color-layers-photo-pens.png) | ![Pattern behind](examples/pattern-behind.png) | ![Ridgelines](examples/pattern-ridgelines.png) |
+| **Color layers**, four pens picked from the photo | **Pattern behind**, Flow field (Dense current) on its own pen | **Pattern mode**, Ridgelines |
 
 ## Getting started
 
@@ -184,7 +185,8 @@ Line-Drawing/
 │   └── opencv.js       # OpenCV WebAssembly loader (third-party)
 ├── models/             # Informative Drawings line-art models (ONNX)
 ├── assets/             # Sample images and paper texture
-└── output/             # Example output images
+├── examples/           # README example images
+└── output/             # Older example output images
 ```
 
 ## Technology
