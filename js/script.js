@@ -1857,7 +1857,43 @@
         var pen = st.pen === 'last' ? 3 : parseInt(st.pen) || 0;
         addStackLines(lines, pen);
         if (st.outline && mask) {
-            var edge = Decor.outline(mask).map(function (l) {
+            // Where the figure runs off the drawing area, its edge is the frame,
+            // not the figure. Leave those parts out of the outline.
+            var tol = 0.6 + 1 / mask.s;
+            var edge = [];
+            var onFrame = function (q) {
+                return (
+                    q[0] < box.x + tol ||
+                    q[0] > box.x + box.w - tol ||
+                    q[1] < box.y + tol ||
+                    q[1] > box.y + box.h - tol
+                );
+            };
+            Decor.outline(mask).forEach(function (l) {
+                var runs = [];
+                var run = [];
+                var cut = false;
+                l.forEach(function (q) {
+                    if (onFrame(q)) {
+                        cut = true;
+                        if (run.length > 1) runs.push(run);
+                        run = [];
+                    } else {
+                        run.push(q);
+                    }
+                });
+                if (run.length > 1) runs.push(run);
+                // A closed loop that was cut: its last piece runs on into its first.
+                var a = l[0];
+                var z = l[l.length - 1];
+                var closed = Math.abs(a[0] - z[0]) + Math.abs(a[1] - z[1]) < 1e-6;
+                if (cut && closed && runs.length > 1 && !onFrame(a)) {
+                    var first = runs.shift();
+                    runs[runs.length - 1] = runs[runs.length - 1].concat(first.slice(1));
+                }
+                edge = edge.concat(runs);
+            });
+            edge = edge.map(function (l) {
                 return Patterns.rdp(l, 0.05);
             });
             addDecorLines(edge, darkestPen(), 'Figure outline');
