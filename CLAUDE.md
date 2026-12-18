@@ -29,6 +29,8 @@ js/
   sketch.js         — Sketch style: vectorizes a line-art map into judged, hand-drawn strokes
                       (or, in the Flow style, strokes along the photo's flow); registered as the
                       photo generator `sketch` in Patterns (load after patterns.js)
+  mosaic.js         — Mosaic style: Voronoi or triangle pieces, each hatched, stippled or ringed;
+                      registered as the photo generator `mosaic` in Patterns (load after patterns.js)
   lineart.js        — Runs the line-art models in models/ with onnxruntime-web and caches
                       the ink maps Sketch draws from (load before script.js)
 models/             — Informative Drawings ONNX models (fp16 weights, dynamic size, ~9.3 MB each)

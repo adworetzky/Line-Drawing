@@ -50,6 +50,7 @@ Then open `http://localhost:8000`. Opening `index.html` straight from disk (`fil
 | **Contour lines** | Lines along brightness levels or edges (brightness threshold, Canny edges or adaptive threshold), with optional hatching for tone |
 | **Sketch (hand-drawn)** | Drawings that read as done by hand (see below) |
 | **Ripple (rings from points)** | Topographic rings spreading from points you place on the photo; lines bunch up in the darks |
+| **Mosaic (patchwork of styles)** | The photo cut into Voronoi cells or triangles, each piece drawn in its own style: hatching, stippling or contour rings |
 | **Color layers** | Each pen draws warped rows of lines only where its color sits in the photo |
 | **Blind contour (one line)** | The whole picture as a single continuous line |
 | **Stippling (dots)** | Dots, weighted toward the darks or spread evenly |
@@ -82,6 +83,17 @@ Each AI style downloads a 9.3 MB model the first time it's used. Drawing takes a
 ### Ripple
 
 Tap the drawing to add a ring center, drag one to move it, and tap it to remove it. Rings are packed tightly in the dark parts of the photo and spread out in the light parts. Controls: line spacing in darks (0.8 mm by default), spacing in lights, contrast, leave lights blank, soften photo, wobble, and drop strokes under a set length. Ripple works with Pattern behind.
+
+### Mosaic
+
+Cuts the photo into pieces and draws each one in a different style, for a patchwork look. Every style follows the photo's tone, so the picture still reads through the pieces.
+
+- **Pieces:** Voronoi cells, or triangles from a jittered grid.
+- **Styles:** hatch, stipple and contour; hatch and contour; or hatch only. Hatch pieces each get their own angle and cross-hatch in the darks. Stipple pieces are tiny dots. Contour pieces are rings that echo the piece's outline.
+- **Smaller pieces at details:** puts more, smaller pieces where the photo is busy (faces, edges) and fewer, larger ones in flat areas.
+- Also: number of pieces, line spacing (1 mm by default), leave lights blank, gap between pieces and an outline around each piece. Reshuffle gives new pieces and styles.
+
+Each style is its own layer, so with two or more pens, **Split between pens: By layer** gives hatch, stipple, contour and outlines their own pens.
 
 ### Color layers
 
@@ -175,6 +187,7 @@ Line-Drawing/
 │   ├── sketch.js       # Sketch style
 │   ├── lineart.js      # Runs the line-art models in models/
 │   ├── ripple.js       # Ripple rings and the ring-center tool
+│   ├── mosaic.js       # Mosaic pieces and their styles
 │   ├── colorlayers.js  # Color layers and pen palettes
 │   ├── stack.js        # Pattern behind: figure mask and hidden lines
 │   ├── decor.js        # Text knockout and plot label
