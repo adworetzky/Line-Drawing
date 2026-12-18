@@ -8,6 +8,8 @@
     // ── State ──
     let imageLoaded = false;
     let processing = false;
+    // A change that came in while drawing; draw once more with it when the render ends.
+    let rerunPending = false;
     let lastRenderResult = null;
     // Size and DPI of the sheet the canvas was last set up for.
     let canvasDim = null;
@@ -732,7 +734,11 @@
                 });
             return;
         }
-        if (!imageLoaded || processing) return;
+        if (!imageLoaded) return;
+        if (processing) {
+            rerunPending = true;
+            return;
+        }
         processing = true;
         setGenerating(true);
         setProgress(5, 'Starting...');
@@ -858,6 +864,10 @@
                 setGenerating(false);
                 // Leave a notice from this render up; it hides itself.
                 if (performance.now() - noticeAt > 200) setProgress(0);
+                if (rerunPending) {
+                    rerunPending = false;
+                    if (mode !== 'pattern') generate();
+                }
             });
     }
 
@@ -2794,53 +2804,97 @@
         if (!hasDrawing()) return;
         var dim = getCanvasDimensions();
         var dpi = dim.dpi;
-        var heightMm = (dim.heightPx / dpi) * 25.4;
-        // Canvas y runs down; machine Y runs up. Flip so the plot isn't mirrored.
-        function mmX(px) {
-            return ((px / dpi) * 25.4).toFixed(3);
-        }
-        function mmY(py) {
-            return (heightMm - (py / dpi) * 25.4).toFixed(3);
-        }
+        var W = dim.widthMm;
+        var H = (dim.heightPx / dpi) * 25.4;
         var flattenTol = Math.max(0.25, dpi / 400);
+        // Half a pixel of slack, so lines that only touch the edge aren't flagged.
+        var tol = 12.7 / dpi + 0.01;
 
-        var g = [];
-        g.push('; Line Drawing Studio G-code');
-        g.push(
-            '; Page: ' +
-                +dim.widthMm.toFixed(1) +
-                ' x ' +
-                +dim.heightMm.toFixed(1) +
-                ' mm, origin bottom-left'
-        );
-        g.push('; Pen up = M3 S0, pen down = M3 S1000 (servo pen lift). Adjust for your machine.');
-        g.push('G21 ; millimetres');
-        g.push('G90 ; absolute positioning');
-        g.push('M3 S0 ; pen up');
-        g.push('G0 X0 Y0');
-        var paths = 0;
-
+        // Each visible layer as lines of [x, y] in mm, machine Y up so the plot isn't mirrored.
+        var out = 0;
+        var layers = [];
         liveGroups().forEach(function (group) {
             if (!group.visible) return;
-            g.push('; ' + (group.name || 'Layer'));
+            var lines = [];
             group.children.forEach(function (path) {
                 if (!path.segments || path.segments.length < 2) return;
                 // Flatten curves so smoothing survives in G-code, which only has straight moves.
                 var flat = path.clone({ insert: false });
                 flat.flatten(flattenTol);
-                var segs = flat.segments;
-                if (!segs.length) return;
+                var pts = flat.segments.map(function (sg) {
+                    var x = (sg.point.x / dpi) * 25.4;
+                    var y = H - (sg.point.y / dpi) * 25.4;
+                    if (x < -tol || x > W + tol || y < -tol || y > H + tol) out++;
+                    return [x, y];
+                });
+                if (flat.closed && pts.length) pts.push(pts[0]);
+                if (pts.length > 1) lines.push(pts);
+            });
+            if (!lines.length) return;
+            var c = group.strokeColor;
+            layers.push({ name: group.name || 'Layer', color: c ? c.toCSS(true) : '', lines: lines });
+        });
+        if (!layers.length) return;
+
+        if (out) {
+            var ok = confirm(
+                out +
+                    ' points of the drawing are past the paper edge.\n\n' +
+                    'OK: cut the lines at the paper edge in the G-code (your drawing is not changed).\n' +
+                    'Cancel: stop, so you can fix the drawing first.'
+            );
+            if (!ok) return;
+            layers.forEach(function (l) {
+                l.lines = [].concat.apply(
+                    [],
+                    l.lines.map(function (pts) {
+                        return clipPolyline(pts, W, H);
+                    })
+                );
+            });
+        }
+
+        var swaps = penCount() > 1 && layers.length > 1;
+        function xy(p) {
+            return 'X' + p[0].toFixed(3) + ' Y' + p[1].toFixed(3);
+        }
+        var g = [];
+        g.push('; Line Drawing Studio G-code');
+        g.push('; Page: ' + +W.toFixed(1) + ' x ' + +dim.heightMm.toFixed(1) + ' mm, origin bottom-left');
+        g.push('; Pen up = M3 S0, pen down = M3 S1000 (servo pen lift). Adjust for your machine.');
+        if (swaps) {
+            g.push(
+                '; Pen order: ' +
+                    layers
+                        .map(function (l) {
+                            return l.name + (l.color ? ' ' + l.color : '');
+                        })
+                        .join(', ')
+            );
+            g.push('; Between pens the plotter lifts the pen, goes to X0 Y0 and pauses with M0.');
+            g.push('; Swap the pen, then resume. If your machine ignores M0, change it (e.g. M1 or M226).');
+        }
+        g.push('G21 ; millimetres');
+        g.push('G90 ; absolute positioning');
+        g.push('M3 S0 ; pen up');
+        g.push('G0 X0 Y0');
+        var paths = 0;
+        layers.forEach(function (l, li) {
+            var label = l.name + (l.color ? ' (' + l.color + ')' : '');
+            if (swaps && li > 0) {
+                g.push('M3 S0 ; pen up');
+                g.push('G0 X0 Y0');
+                g.push('M0 ; swap to ' + label + ', then resume');
+            }
+            g.push('; ' + label);
+            l.lines.forEach(function (pts) {
+                if (pts.length < 2) return;
                 paths++;
-                var s = segs[0].point;
-                g.push('G0 X' + mmX(s.x) + ' Y' + mmY(s.y));
+                g.push('G0 ' + xy(pts[0]));
                 g.push('M3 S1000 ; pen down');
-                var line = [];
-                for (var i = 1; i < segs.length; i++) {
-                    var p = segs[i].point;
-                    line.push('G1 X' + mmX(p.x) + ' Y' + mmY(p.y) + (i === 1 ? ' F3000' : ''));
+                for (var i = 1; i < pts.length; i++) {
+                    g.push('G1 ' + xy(pts[i]) + (i === 1 ? ' F3000' : ''));
                 }
-                if (flat.closed) line.push('G1 X' + mmX(s.x) + ' Y' + mmY(s.y));
-                g.push.apply(g, line);
                 g.push('M3 S0 ; pen up');
             });
         });
@@ -2851,6 +2905,50 @@
             new Blob([g.join('\n')], { type: 'text/plain' }),
             'LineDrawing-' + sizeLabel(dim) + '.gcode'
         );
+        if (out) showNotice('Lines past the paper edge were cut off in the G-code.');
+    }
+
+    // Cut a line of [x, y] points to the box 0..w, 0..h (Liang-Barsky per segment).
+    // Returns the pieces that stay inside.
+    function clipPolyline(pts, w, h) {
+        var pieces = [];
+        var cur = null;
+        for (var i = 1; i < pts.length; i++) {
+            var a = pts[i - 1];
+            var b = pts[i];
+            var dx = b[0] - a[0];
+            var dy = b[1] - a[1];
+            var t0 = 0;
+            var t1 = 1;
+            var p = [-dx, dx, -dy, dy];
+            var q = [a[0], w - a[0], a[1], h - a[1]];
+            var keep = true;
+            for (var k = 0; k < 4 && keep; k++) {
+                if (p[k] === 0) {
+                    if (q[k] < 0) keep = false;
+                } else {
+                    var t = q[k] / p[k];
+                    if (p[k] < 0) t0 = Math.max(t0, t);
+                    else t1 = Math.min(t1, t);
+                    if (t0 > t1) keep = false;
+                }
+            }
+            if (!keep) {
+                cur = null;
+                continue;
+            }
+            var s = [a[0] + t0 * dx, a[1] + t0 * dy];
+            var e = [a[0] + t1 * dx, a[1] + t1 * dy];
+            if (!cur || t0 > 0) {
+                cur = [s];
+                pieces.push(cur);
+            }
+            cur.push(e);
+            if (t1 < 1) cur = null;
+        }
+        return pieces.filter(function (pc) {
+            return pc.length > 1;
+        });
     }
 
     // ── Panel toggle ──
@@ -3466,7 +3564,11 @@
             schedulePattern();
             return;
         }
-        if (!readOption('opt-auto-generate') || !imageLoaded || processing) return;
+        if (!readOption('opt-auto-generate') || !imageLoaded) return;
+        if (processing) {
+            rerunPending = true;
+            return;
+        }
         clearTimeout(autoGenTimer);
 
         // Adaptive debounce: starts responsive (300ms), increases if user keeps adjusting
