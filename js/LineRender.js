@@ -550,9 +550,10 @@ const LineRender = (function () {
         var cnt = new Float32Array(GW * GH);
         var rx1 = Math.min(gd.w, rect.x + rect.w),
             ry1 = Math.min(gd.h, rect.y + rect.h);
-        for (var y = Math.max(0, rect.y); y < ry1; y++) {
+        // The box can start on a fraction of a pixel (margins are in mm), so step whole pixels.
+        for (var y = Math.max(0, Math.ceil(rect.y)); y < ry1; y++) {
             var gy = ((y - rect.y) / cell) | 0;
-            for (var x = Math.max(0, rect.x); x < rx1; x++) {
+            for (var x = Math.max(0, Math.ceil(rect.x)); x < rx1; x++) {
                 var k = gy * GW + (((x - rect.x) / cell) | 0);
                 tone[k] += gd.g[y * gd.w + x];
                 cnt[k]++;
