@@ -1,4 +1,4 @@
-<!doctype html><html><body><pre id="o">running</pre><img id="i" src="assets/testimage.jpg">
+<!doctype html><html><body><pre id="o">running</pre><img id="i" style="width:200px">
 <script src="js/lineart.js?v=d1"></script>
 <script>
 const o = document.getElementById('o'); const log = (m) => (o.textContent += '\n' + m);
@@ -18,4 +18,5 @@ document.getElementById('i').onload = async function () {
   } catch (e) { log('FAIL ' + (e && (e.stack || e.message || e))); }
   log('done');
 };
+fetch('assets/testimage.jpg').then((r) => r.blob()).then((b) => (document.getElementById('i').src = URL.createObjectURL(b))).catch((e) => log('fetch ' + e));
 </script></body></html>
