@@ -95,6 +95,10 @@ Cuts the photo into pieces and draws each one in a different style, for a patchw
 
 Each style is its own layer, so with two or more pens, **Split between pens: By layer** gives hatch, stipple, contour and outlines their own pens.
 
+![Mosaic: Voronoi pieces in hatch, stipple and contour, three pens split by layer](examples/mosaic.png)
+
+*Default settings, three pens, Split between pens: By layer.*
+
 ### Color layers
 
 The look of PlotMaker (2021): every pen draws rows of lines across the photo, warped by noise, and each pen's lines only run where the photo has that pen's color, so the drawing breaks into flat fields of color.
