@@ -1086,6 +1086,7 @@ body.dark .segmented::before {
 /* Progress */
 #progress-bar {
     position: absolute;
+    z-index: 10; /* above the paper canvases (z-index 1-2), which hid it */
     bottom: 24px;
     left: 50%;
     width: 280px;
