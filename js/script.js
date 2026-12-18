@@ -1056,7 +1056,8 @@
                 params.res,
                 function (msg, pct) {
                     setProgress(pct, msg);
-                }
+                },
+                box.w
             )
                 .then(function (ink) {
                     params._ink = ink;

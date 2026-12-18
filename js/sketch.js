@@ -1401,6 +1401,129 @@ const Sketch = (function () {
             s.outer = c / s.px.length > 0.6;
         }
     }
+    /**
+     * Face ovals in mm from the detector's boxes (ink.faces, 0..1 of the photo). Each
+     * may carry a closer line-art map of the face (ink, over crop) from lineart.js.
+     */
+    function faceOvals(faces, b) {
+        return (faces || []).map(function (f) {
+            const o = {
+                cx: b.x + (f.x + f.w / 2) * b.w,
+                cy: b.y + (f.y + f.h * 0.5) * b.h,
+                rx: 0.6 * f.w * b.w,
+                ry: 0.55 * f.h * b.h,
+                ink: f.ink && f.ink.data ? f.ink : null
+            };
+            if (o.ink) o.box = { x: b.x + f.crop.x * b.w, y: b.y + f.crop.y * b.h, w: f.crop.w * b.w, h: f.crop.h * b.h };
+            return o;
+        });
+    }
+    const inOval = (o, q) => ((q[0] - o.cx) / o.rx) ** 2 + ((q[1] - o.cy) / o.ry) ** 2 <= 1;
+
+    /** Pieces of strokes where keep(point) holds (runs of 3+ points). */
+    function cutStrokes(strokes, keep) {
+        const out = [];
+        for (const s of strokes) {
+            let i0 = -1;
+            for (let i = 0; i <= s.pts.length; i++) {
+                const k = i < s.pts.length && keep(s.pts[i]);
+                if (k && i0 < 0) i0 = i;
+                if (!k && i0 >= 0) {
+                    if (i - i0 >= 3) {
+                        const pts = s.pts.slice(i0, i);
+                        out.push(i0 === 0 && i === s.pts.length ? s : Object.assign({}, s, { pts: pts, px: s.px.slice(i0, i), len: polyLen(pts) }));
+                    }
+                    i0 = -1;
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Inside a face, eyes, nostrils and the mouth are short marks that the page-wide
+     * judgment drops. Here short dark marks and small loops (irises) stay, and
+     * Simplicity and Declutter apply only lightly.
+     */
+    function judgeFace(strokes, res, o, simple, allow) {
+        const fw = 2 * o.rx;
+        strokes = strokes.filter(function (s) {
+            const e0 = s.px[0];
+            const e1 = s.px[s.px.length - 1];
+            const loop = Math.abs(e0[0] - e1[0]) + Math.abs(e0[1] - e1[1]) <= 2;
+            if (loop) return s.len >= Math.max(1, 0.05 * fw);
+            if (s.len >= fw * (0.04 + 0.06 * simple)) return true;
+            s.short = true;
+            return s.len >= Math.max(0.6, 0.015 * fw) && s.ink > 0.55;
+        });
+        // Short marks in a crowd are stubble, freckles or hair texture, not features.
+        const cell = 0.1 * fw;
+        const cells = new Map();
+        const at = (s) => Math.floor(s.pts[s.pts.length >> 1][0] / cell) + ',' + Math.floor(s.pts[s.pts.length >> 1][1] / cell);
+        for (const s of strokes) if (s.short) cells.set(at(s), (cells.get(at(s)) || 0) + 1);
+        strokes = strokes.filter(function (s) {
+            if (!s.short) return true;
+            const [cx, cy] = at(s).split(',').map(Number);
+            let n = 0;
+            for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) n += cells.get(cx + dx + ',' + (cy + dy)) || 0;
+            return n <= 3;
+        });
+        strokes.forEach((s) => (s.score = Math.pow(s.len, 0.6) * (0.3 + s.ink)));
+        strokes.sort((a, c) => c.score - a.score);
+        let total = 0;
+        for (const s of strokes) total += s.len;
+        // Eyes, brows, nose and mouth come to a few face widths of line; more is texture.
+        const budget = Math.min(total, 12 * fw) * (1 - 0.4 * simple);
+        const cover = coverMaps(res.w, res.h, Math.max(2, 0.005 * Math.hypot(res.w, res.h)));
+        const kept = [];
+        let acc = 0;
+        for (const s of strokes) {
+            if (acc >= budget) break;
+            const ori = orientations(s.px);
+            if (kept.length && cover.read(s.px, ori) > allow + 0.5) continue;
+            cover.stamp(s.px, ori);
+            s.face = fw;
+            kept.push(s);
+            acc += s.len;
+        }
+        // A small closed loop in a face is an iris or a nostril: traced around a dark
+        // blob it comes out lumpy, so draw it as the ellipse it stands for.
+        for (const s of kept) {
+            const e0 = s.pts[0];
+            const e1 = s.pts[s.pts.length - 1];
+            if (s.len > 0.3 * fw || Math.hypot(e0[0] - e1[0], e0[1] - e1[1]) > 0.1 * s.len) continue;
+            let mx = 0;
+            let my = 0;
+            for (const q of s.pts) (mx += q[0]), (my += q[1]);
+            mx /= s.pts.length;
+            my /= s.pts.length;
+            let xx = 0;
+            let yy = 0;
+            let xy = 0;
+            for (const q of s.pts) (xx += (q[0] - mx) ** 2), (yy += (q[1] - my) ** 2), (xy += (q[0] - mx) * (q[1] - my));
+            xx /= s.pts.length;
+            yy /= s.pts.length;
+            xy /= s.pts.length;
+            const t = 0.5 * Math.atan2(2 * xy, xx - yy);
+            const d = Math.sqrt(((xx - yy) / 2) ** 2 + xy * xy);
+            // Points spread evenly round an ellipse have variance a^2 / 2 along each axis.
+            const a = Math.sqrt(2 * ((xx + yy) / 2 + d));
+            const c = Math.sqrt(2 * Math.max(0, (xx + yy) / 2 - d));
+            const pts = [];
+            for (let i = 0; i <= 24; i++) {
+                const u = (i / 24) * TAU;
+                const x = a * Math.cos(u);
+                const y = c * Math.sin(u);
+                pts.push([mx + x * Math.cos(t) - y * Math.sin(t), my + x * Math.sin(t) + y * Math.cos(t)]);
+            }
+            s.pts = pts;
+            s.round = true;
+        }
+        const cut = kept.length ? kept[Math.floor(kept.length * 0.6)].score : 0;
+        kept.forEach((s) => (s.facePen = s.score >= cut ? 0 : 1));
+        return kept;
+    }
+
     function drawInk(P, b, r, N, D) {
         const ink = P._ink;
         const loose = clamp(P.loose, 0, 1);
@@ -1411,7 +1534,11 @@ const Sketch = (function () {
         const lines = [];
         const res = inkStrokes(ink, b);
         let strokes = res.strokes;
-        if (!strokes.length) {
+        // Faces are judged on their own (judgeFace), from a closer map where there is one.
+        const faces = faceOvals(ink.faces, b);
+        const allStrokes = strokes;
+        if (faces.length) strokes = cutStrokes(strokes, (q) => !faces.some((o) => inOval(o, q)));
+        if (!strokes.length && !faces.length) {
             lines.note = 'No lines found. Try less Simplicity or a photo with more contrast.';
             return lines;
         }
@@ -1464,7 +1591,13 @@ const Sketch = (function () {
             kept.push(s);
             acc += s.len;
         }
-        if (!kept.length) {
+        const faceKept = [];
+        faces.forEach(function (o, i) {
+            const fr = o.ink ? inkStrokes(o.ink, o.box) : res;
+            const own = (q) => inOval(o, q) && !faces.some((e, j) => j < i && inOval(e, q));
+            for (const s of judgeFace(cutStrokes(o.ink ? fr.strokes : allStrokes, own), fr, o, simple, allow)) faceKept.push(s);
+        });
+        if (!kept.length && !faceKept.length) {
             lines.note = 'Simplicity left no lines. Try a lower value.';
             return lines;
         }
@@ -1474,7 +1607,8 @@ const Sketch = (function () {
         markOutline(kept, res.w, res.h, minLen);
         lastStats.outer = kept.filter((s) => s.outer).length;
         lastStats.kept = kept.length;
-        const cutScore = kept[Math.floor(kept.length * 0.45)].score;
+        const cutScore = kept.length ? kept[Math.floor(kept.length * 0.45)].score : 0;
+        for (const s of faceKept) kept.push(s);
         const gap = 0.16 * (0.8 + 0.4 * weight);
         const thickOut = weight < 0.1 ? 0 : weight < 0.7 ? 2 : 3;
         const thickMain = weight < 0.3 ? 0 : 1;
@@ -1495,14 +1629,16 @@ const Sketch = (function () {
         };
         for (const s of kept) {
             // Small features are drawn with more care than long sweeping lines.
-            const care = clamp(s.len / 30, 0.25, 1);
-            let p = unstair(s.pts, 2);
-            p = Patterns.rdp(p, hand.simplify * clamp(s.len / 15, 0.3, 1));
-            p = straighten(p, 0.012 + 0.02 * loose);
+            // Facial features get a steadier hand: a wobbly eye reads as a different face.
+            const care = clamp(s.len / 30, 0.25, 1) * (s.face ? 0.45 : 1);
+            let p = s.round ? s.pts : unstair(s.pts, 2);
+            p = Patterns.rdp(p, hand.simplify * clamp(s.len / 15, 0.3, 1) * (s.face ? 0.4 : 1));
+            if (!s.face) p = straighten(p, 0.012 + 0.02 * loose);
             p = chaikin(p, 2, 0.45);
             if (p.length < 2) continue;
-            const pen = s.outer || s.score >= cutScore ? 0 : 1;
-            const thick = s.outer ? thickOut : pen === 0 ? thickMain : thickFine;
+            const pen = s.face ? s.facePen : s.outer || s.score >= cutScore ? 0 : 1;
+            // Doubled lines would clog small features; inside a face only long lines get them.
+            const thick = s.outer ? thickOut : s.face && s.len < 0.5 * s.face ? 0 : pen === 0 ? thickMain : thickFine;
             handDraw(
                 p,
                 Object.assign({}, hand, {

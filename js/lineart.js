@@ -11,9 +11,17 @@
  * precision, so each is about 9 MB. They run with onnxruntime-web, the same library
  * background removal uses, on the CPU (WebAssembly).
  *
- * LineArt.inkMap(style, canvas, rect, res, onStatus) resolves to
- * { w, h, data: Float32Array darkness 0..1, soft, ms }. Results are cached per photo,
- * crop, style and size, so moving a slider doesn't run the network again.
+ * Faces: the network sees a whole photo at a few hundred pixels, so a face gets few
+ * of them and its eyes, nose and mouth come out as specks. A small face detector
+ * (UltraFace RFB-320 from Linzaer/Ultra-Light-Fast-Generic-Face-Detector-1MB, MIT,
+ * 1.3 MB) finds faces, and the two largest get a second, closer run on a crop.
+ *
+ * LineArt.inkMap(style, canvas, rect, res, onStatus, mm) resolves to
+ * { w, h, data: Float32Array darkness 0..1, soft, ms, faces }. faces lists each face
+ * as { x, y, w, h } in 0..1 of rect, and the close-up ones add crop (same units) and
+ * ink (a map like the main one). mm is the drawing's width on paper, so close-ups
+ * get enough pixels for their size on the page. Results are cached per photo, crop,
+ * style and size, so moving a slider doesn't run the network again.
  */
 const LineArt = (function () {
     'use strict';
@@ -26,6 +34,7 @@ const LineArt = (function () {
         contour: { url: 'models/contour_style.onnx', soft: false }
     };
     const MB = 9.3;
+    const FACE_URL = 'models/face_rfb320.onnx';
 
     let ortPromise = null;
     const sessions = {};
@@ -123,8 +132,7 @@ const LineArt = (function () {
         return (h >>> 0).toString(36) + ':' + d.length;
     }
 
-    async function inkMap(style, canvas, rect, res, onStatus) {
-        if (!MODELS[style]) throw new Error('Unknown drawing style: ' + style);
+    async function run(style, canvas, rect, res, onStatus) {
         const px = inputPixels(canvas, rect, res);
         const key = style + '|' + px.W + 'x' + px.H + '|' + hashPixels(px.data);
         if (cache.has(key)) return cache.get(key);
@@ -164,6 +172,96 @@ const LineArt = (function () {
         cache.set(key, result);
         if (cache.size > 6) cache.delete(cache.keys().next().value);
         return result;
+    }
+
+    let faceSession = null;
+    const faceCache = new Map();
+
+    // Faces in rect as { x, y, w, h } in 0..1 of rect, largest first.
+    async function findFaces(canvas, rect) {
+        const c = document.createElement('canvas');
+        c.width = 320;
+        c.height = 240;
+        const g = c.getContext('2d', { willReadFrequently: true });
+        g.fillStyle = '#fff';
+        g.fillRect(0, 0, 320, 240);
+        g.drawImage(canvas, rect.x, rect.y, rect.w, rect.h, 0, 0, 320, 240);
+        const d = g.getImageData(0, 0, 320, 240).data;
+        const key = hashPixels(d);
+        if (faceCache.has(key)) return faceCache.get(key);
+        const ort = await loadOrt();
+        if (!faceSession) {
+            faceSession = ort.InferenceSession.create(FACE_URL, { executionProviders: ['wasm'] }).catch(function (e) {
+                faceSession = null;
+                throw e;
+            });
+        }
+        const session = await faceSession;
+        const n = 320 * 240;
+        const x = new Float32Array(3 * n);
+        for (let i = 0; i < n; i++) {
+            x[i] = (d[i * 4] - 127) / 128;
+            x[n + i] = (d[i * 4 + 1] - 127) / 128;
+            x[2 * n + i] = (d[i * 4 + 2] - 127) / 128;
+        }
+        const out = await session.run({ input: new ort.Tensor('float32', x, [1, 3, 240, 320]) });
+        const sc = out.scores.data;
+        const bx = out.boxes.data;
+        const order = [];
+        for (let i = 0; i < sc.length / 2; i++) if (sc[2 * i + 1] >= 0.75) order.push(i);
+        order.sort((a, b) => sc[2 * b + 1] - sc[2 * a + 1]);
+        const box = (i) => [0, 1, 2, 3].map((j) => Math.min(1, Math.max(0, bx[4 * i + j])));
+        const iou = function (a, b) {
+            const ix = Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0]));
+            const iy = Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+            const u = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - ix * iy;
+            return u > 0 ? (ix * iy) / u : 0;
+        };
+        const kept = [];
+        for (const i of order) {
+            if (kept.length >= 8) break;
+            const b = box(i);
+            if (kept.every((k) => iou(k, b) < 0.3)) kept.push(b);
+        }
+        const faces = kept
+            .filter((b) => b[2] - b[0] > 0.01)
+            .map((b) => ({ x: b[0], y: b[1], w: b[2] - b[0], h: b[3] - b[1] }))
+            .sort((a, b) => b.w * b.h - a.w * a.h);
+        faceCache.set(key, faces);
+        if (faceCache.size > 6) faceCache.delete(faceCache.keys().next().value);
+        return faces;
+    }
+
+    async function inkMap(style, canvas, rect, res, onStatus, mm) {
+        if (!MODELS[style]) throw new Error('Unknown drawing style: ' + style);
+        const main = await run(style, canvas, rect, res, onStatus);
+        let found = [];
+        try {
+            found = await findFaces(canvas, rect);
+        } catch (e) {
+            console.warn('Face detection failed, drawing without it:', e);
+        }
+        const faces = [];
+        for (let n = 0; n < found.length; n++) {
+            const f = Object.assign({}, found[n]);
+            faces.push(f);
+            // About 7 map pixels per mm of face on paper; the main map may already have them.
+            const target = Math.min(0.4 * res, Math.max(128, 7 * f.w * (mm || 190)));
+            if (n >= 2 || f.w * main.w >= 0.85 * target) continue;
+            const fw = f.w * rect.w;
+            const s = 1.6 * Math.max(fw, f.h * rect.h);
+            const cx = (f.x + f.w / 2) * rect.w;
+            const cy = (f.y + f.h / 2) * rect.h;
+            const x0 = Math.max(0, cx - s / 2);
+            const y0 = Math.max(0, cy - s / 2);
+            const x1 = Math.min(rect.w, cx + s / 2);
+            const y1 = Math.min(rect.h, cy + s / 2);
+            const r = Math.min(res, Math.max(256, Math.round((target * Math.max(x1 - x0, y1 - y0)) / fw)));
+            onStatus && onStatus('Taking a closer look at the face' + (found.length > 1 ? 's' : '') + '...', 80);
+            f.crop = { x: x0 / rect.w, y: y0 / rect.h, w: (x1 - x0) / rect.w, h: (y1 - y0) / rect.h };
+            f.ink = await run(style, canvas, { x: rect.x + x0, y: rect.y + y0, w: x1 - x0, h: y1 - y0 }, r, null);
+        }
+        return Object.assign({}, main, { faces: faces });
     }
 
     return { inkMap: inkMap, MODELS: MODELS, MB: MB };

@@ -33,7 +33,8 @@ js/
                       registered as the photo generator `mosaic` in Patterns (load after patterns.js)
   lineart.js        — Runs the line-art models in models/ with onnxruntime-web and caches
                       the ink maps Sketch draws from (load before script.js)
-models/             — Informative Drawings ONNX models (fp16 weights, dynamic size, ~9.3 MB each)
+models/             — Informative Drawings ONNX models (fp16 weights, dynamic size, ~9.3 MB each),
+                      plus face_rfb320.onnx (UltraFace face detector, 1.3 MB) for close-up face runs
   LineRender.js     — Processing pipeline: contour extraction, simplification, hatching, rendering
   editor.js         — Interactive editing: select/pan/erase tools, undo/redo history
   gpu.js            — WebGL shader programs (grayscale, threshold, Sobel, blur) with CPU fallback
