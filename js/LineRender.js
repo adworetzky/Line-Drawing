@@ -467,6 +467,8 @@ const LineRender = (function () {
             ];
         }
 
+        if (opts.hatchFollow) return formHatching(gd, rect, passes, spacing, baseAngle, scale);
+
         var x0 = rect.x + 1,
             y0 = rect.y + 1,
             x1 = rect.x + rect.w - 1,
@@ -503,6 +505,205 @@ const LineRender = (function () {
                 if (start && Math.sqrt(dist2(start, end)) >= minRun)
                     strokes.push({ pts: [start, end], closed: false });
             }
+        });
+        return strokes;
+    }
+
+    // 3-pass box blur (close to a Gaussian) of a w*h float grid; sigma in cells.
+    function blurGrid(a, w, h, sigma) {
+        var r = Math.max(1, Math.round(sigma));
+        var tmp = new Float32Array(a.length);
+        var inv = 1 / (2 * r + 1);
+        for (var k = 0; k < 3; k++) {
+            for (var y = 0; y < h; y++) {
+                for (var x = 0; x < w; x++) {
+                    var acc = 0;
+                    for (var i = -r; i <= r; i++)
+                        acc += a[y * w + Math.min(w - 1, Math.max(0, x + i))];
+                    tmp[y * w + x] = acc * inv;
+                }
+            }
+            for (var y2 = 0; y2 < h; y2++) {
+                for (var x2 = 0; x2 < w; x2++) {
+                    var acc2 = 0;
+                    for (var j = -r; j <= r; j++)
+                        acc2 += tmp[Math.min(h - 1, Math.max(0, y2 + j)) * w + x2];
+                    a[y2 * w + x2] = acc2 * inv;
+                }
+            }
+        }
+        return a;
+    }
+
+    /**
+     * Hatching that follows the form: each pass draws evenly spaced streamlines
+     * along the photo's smoothed edge direction (a structure tensor), turned by the
+     * pass's offset, so lines curve around a face instead of running straight.
+     * The Angle slider sets the direction where the photo is flat.
+     */
+    function formHatching(gd, rect, passes, spacing, baseAngle, scale) {
+        // Coarse grid of tone, about three cells per line gap.
+        var cell = Math.max(2, Math.round(spacing / 3));
+        var GW = Math.ceil(rect.w / cell),
+            GH = Math.ceil(rect.h / cell);
+        var tone = new Float32Array(GW * GH);
+        var cnt = new Float32Array(GW * GH);
+        var rx1 = Math.min(gd.w, rect.x + rect.w),
+            ry1 = Math.min(gd.h, rect.y + rect.h);
+        for (var y = Math.max(0, rect.y); y < ry1; y++) {
+            var gy = ((y - rect.y) / cell) | 0;
+            for (var x = Math.max(0, rect.x); x < rx1; x++) {
+                var k = gy * GW + (((x - rect.x) / cell) | 0);
+                tone[k] += gd.g[y * gd.w + x];
+                cnt[k]++;
+            }
+        }
+        for (var i = 0; i < tone.length; i++) tone[i] = cnt[i] ? tone[i] / cnt[i] : 255;
+        blurGrid(tone, GW, GH, 1);
+
+        // Structure tensor, plus a small pull toward the Angle slider for flat areas.
+        var Jxx = new Float32Array(GW * GH),
+            Jxy = new Float32Array(GW * GH),
+            Jyy = new Float32Array(GW * GH);
+        var sum = 0;
+        for (var y3 = 0; y3 < GH; y3++) {
+            for (var x3 = 0; x3 < GW; x3++) {
+                var k3 = y3 * GW + x3;
+                var ax =
+                    tone[y3 * GW + Math.min(GW - 1, x3 + 1)] - tone[y3 * GW + Math.max(0, x3 - 1)];
+                var ay =
+                    tone[Math.min(GH - 1, y3 + 1) * GW + x3] - tone[Math.max(0, y3 - 1) * GW + x3];
+                Jxx[k3] = ax * ax;
+                Jxy[k3] = ax * ay;
+                Jyy[k3] = ay * ay;
+                sum += ax * ax + ay * ay;
+            }
+        }
+        // The flat-area pull is a gradient at right angles to the slider's direction.
+        var reg = (0.05 * sum) / (GW * GH) + 1e-6;
+        var nx0 = -Math.sin(baseAngle),
+            ny0 = Math.cos(baseAngle);
+        for (var q = 0; q < Jxx.length; q++) {
+            Jxx[q] += reg * nx0 * nx0;
+            Jxy[q] += reg * nx0 * ny0;
+            Jyy[q] += reg * ny0 * ny0;
+        }
+        var sig = (spacing * 2.5) / cell;
+        blurGrid(Jxx, GW, GH, sig);
+        blurGrid(Jxy, GW, GH, sig);
+        blurGrid(Jyy, GW, GH, sig);
+
+        // Angle of the edge direction (across the gradient) at a pixel.
+        function edgeAngle(px, py) {
+            var u = Math.min(GW - 1.001, Math.max(0, (px - rect.x) / cell - 0.5));
+            var v = Math.min(GH - 1.001, Math.max(0, (py - rect.y) / cell - 0.5));
+            var i0 = u | 0,
+                j0 = v | 0,
+                fu = u - i0,
+                fv = v - j0,
+                kk = j0 * GW + i0;
+            function bil(A) {
+                return (
+                    (A[kk] * (1 - fu) + A[kk + 1] * fu) * (1 - fv) +
+                    (A[kk + GW] * (1 - fu) + A[kk + GW + 1] * fu) * fv
+                );
+            }
+            return 0.5 * Math.atan2(2 * bil(Jxy), bil(Jxx) - bil(Jyy)) + Math.PI / 2;
+        }
+
+        var x0 = rect.x + 1,
+            y0 = rect.y + 1,
+            x1 = rect.x + rect.w - 1,
+            y1 = rect.y + rect.h - 1;
+        var step = Math.max(1, spacing * 0.3);
+        var minLen = spacing * 1.5;
+        var turnCos = Math.cos(Math.PI / 4);
+        var maxSteps = Math.ceil((rect.w + rect.h) / step);
+        var strokes = [];
+
+        passes.forEach(function (pass) {
+            var off = pass.angle - baseAngle;
+            // Points already drawn in this pass, bucketed by one line gap.
+            var BW = Math.ceil(rect.w / spacing) + 1,
+                BH = Math.ceil(rect.h / spacing) + 1;
+            var buckets = new Array(BW * BH);
+            function near(px, py, d) {
+                var bx = ((px - rect.x) / spacing) | 0,
+                    by = ((py - rect.y) / spacing) | 0,
+                    d2 = d * d;
+                for (var j = by - 1; j <= by + 1; j++) {
+                    if (j < 0 || j >= BH) continue;
+                    for (var ii = bx - 1; ii <= bx + 1; ii++) {
+                        if (ii < 0 || ii >= BW) continue;
+                        var b = buckets[j * BW + ii];
+                        if (!b) continue;
+                        for (var m = 0; m < b.length; m += 2) {
+                            var dx = b[m] - px,
+                                dy = b[m + 1] - py;
+                            if (dx * dx + dy * dy < d2) return true;
+                        }
+                    }
+                }
+                return false;
+            }
+            function dark(px, py) {
+                return (
+                    px > x0 &&
+                    px < x1 &&
+                    py > y0 &&
+                    py < y1 &&
+                    gd.g[(py | 0) * gd.w + (px | 0)] < pass.thresh
+                );
+            }
+            function trace(px, py, dx, dy) {
+                var pts = [];
+                for (var s = 0; s < maxSteps; s++) {
+                    var a = edgeAngle(px, py) + off;
+                    var tx = Math.cos(a),
+                        ty = Math.sin(a);
+                    var dot = tx * dx + ty * dy;
+                    if (dot < 0) {
+                        tx = -tx;
+                        ty = -ty;
+                        dot = -dot;
+                    }
+                    // Lift the pen at a sharp turn (a knot in the field).
+                    if (s > 0 && dot < turnCos) break;
+                    px += tx * step;
+                    py += ty * step;
+                    if (!dark(px, py) || near(px, py, spacing * 0.5)) break;
+                    pts.push([px, py]);
+                    dx = tx;
+                    dy = ty;
+                }
+                return pts;
+            }
+
+            // Seeds on a half-gap grid, darkest first, so the darks get the long lines.
+            var seeds = [];
+            var half = spacing / 2;
+            for (var sy = y0 + half / 2; sy < y1; sy += half) {
+                for (var sx = x0 + half / 2; sx < x1; sx += half) {
+                    if (dark(sx, sy)) seeds.push([gd.g[(sy | 0) * gd.w + (sx | 0)], sx, sy]);
+                }
+            }
+            seeds.sort(function (a, b) {
+                return a[0] - b[0];
+            });
+            seeds.forEach(function (sd) {
+                if (near(sd[1], sd[2], spacing)) return;
+                var a = edgeAngle(sd[1], sd[2]) + off;
+                var fwd = trace(sd[1], sd[2], Math.cos(a), Math.sin(a));
+                var back = trace(sd[1], sd[2], -Math.cos(a), -Math.sin(a));
+                var pts = back.reverse().concat([[sd[1], sd[2]]], fwd);
+                if (polyLength(pts, false) < minLen) return;
+                pts.forEach(function (p) {
+                    var bi =
+                        (((p[1] - rect.y) / spacing) | 0) * BW + (((p[0] - rect.x) / spacing) | 0);
+                    (buckets[bi] || (buckets[bi] = [])).push(p[0], p[1]);
+                });
+                strokes.push({ pts: simplifyPoints(pts, 'rdp', 0.3 * scale), closed: false });
+            });
         });
         return strokes;
     }
@@ -656,11 +857,15 @@ const LineRender = (function () {
                         hatchType: options.hatchType,
                         hatchSpacing: options.hatchSpacing,
                         hatchAngle: options.hatchAngle,
-                        hatchBrightness: options.hatchBrightness
+                        hatchBrightness: options.hatchBrightness,
+                        hatchFollow: options.hatchDirection === 'form'
                     });
                     hatch = orderStrokes(hatch, pen);
                     var built = buildGroup(
-                        'Hatching (' + (options.hatchType || 'cross') + ')',
+                        'Hatching (' +
+                            (options.hatchType || 'cross') +
+                            (options.hatchDirection === 'form' ? ', follows form' : '') +
+                            ')',
                         hatch,
                         {
                             strokeColor: style.strokeColor,

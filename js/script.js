@@ -762,6 +762,7 @@
             options.hatchType = readOption('opt-hatch-type');
             options.hatchSpacing = readOption('opt-hatch-spacing');
             options.hatchAngle = readOption('opt-hatch-angle');
+            options.hatchDirection = readOption('opt-hatch-direction');
             options.hatchBrightness = readOption('opt-hatch-brightness');
         }
 
@@ -3279,6 +3280,7 @@
             'opt-hatch-type',
             'opt-hatch-spacing',
             'opt-hatch-angle',
+            'opt-hatch-direction',
             'opt-hatch-brightness',
             'opt-weight-var',
             'opt-gpu'
