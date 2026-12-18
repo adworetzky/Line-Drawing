@@ -65,7 +65,7 @@ Sketch, Soft, Technical, Hatched, Minimal and Bold set up the photo settings in 
 
 - **Edge detection:** brightness threshold, Canny edges or adaptive threshold, with the number of contour levels, low and high thresholds and minimum contour size. **Auto settings** and **Auto-tune coverage** pick values from the photo.
 - **Line optimization:** Ramer-Douglas-Peucker, Visvalingam-Whyatt or radial distance simplification, then Catmull-Rom, geometric, continuous or no smoothing.
-- **Hatching:** parallel, cross-hatch or triple-hatch lines that only fill areas darker than the cutoff, with spacing and angle controls.
+- **Hatching:** parallel, cross-hatch or triple-hatch lines that only fill areas darker than the cutoff, with spacing and angle controls. Set **Direction** to **Follow the form** and the lines bend with the photo's edges and curves, so shading wraps around a face like a pen drawing; Angle then sets the direction only where the photo is flat. These lines take about three times as many points as straight hatching.
 - **GPU acceleration:** grayscale, thresholding, Sobel edges and blur run as WebGL shaders, with a CPU fallback.
 
 ### Sketch
