@@ -1103,6 +1103,43 @@ body.dark .segmented::before {
     background: var(--accent-dim);
     transition: width 300ms var(--ease);
 }
+/* A soft sheen slides along while a drawing is made. It animates transform only,
+   so the browser keeps it moving even while heavy drawing work holds the page. */
+#progress-bar.busy::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    width: 40%;
+    background: linear-gradient(90deg, transparent, var(--accent-dim), transparent);
+    animation: progress-sheen 1.8s ease-in-out infinite;
+    will-change: transform;
+}
+@keyframes progress-sheen {
+    from {
+        transform: translateX(-100%);
+    }
+    to {
+        transform: translateX(250%);
+    }
+}
+.mobile-generate.busy svg {
+    animation: progress-spin 1.2s linear infinite;
+    will-change: transform;
+}
+.mobile-generate:disabled {
+    opacity: 0.55;
+}
+@keyframes progress-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    #progress-bar.busy::before,
+    .mobile-generate.busy svg {
+        animation-duration: 4s;
+    }
+}
 #progress-text {
     position: absolute;
     inset: 0;

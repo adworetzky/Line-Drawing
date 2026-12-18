@@ -160,8 +160,29 @@
             return;
         }
         show(bar);
+        bar.classList.add('busy');
         fill.style.width = pct + '%';
         if (text) label.textContent = text;
+    }
+
+    // Resolves after the browser has painted, so a status set just before heavy
+    // synchronous work actually shows up on screen.
+    function nextPaint() {
+        return new Promise(function (r) {
+            requestAnimationFrame(function () {
+                setTimeout(r, 0);
+            });
+        });
+    }
+
+    // Generate buttons show that a drawing is under way.
+    function setGenerating(on) {
+        var btn = $('btn-generate');
+        btn.disabled = on;
+        btn.textContent = on ? 'Generating\u2026' : 'Generate';
+        var mob = $('btn-generate-mobile');
+        mob.disabled = on;
+        mob.classList.toggle('busy', on);
     }
 
     function setLoadingText(msg) {
@@ -698,13 +719,23 @@
     // ── Generation ──
     function generate() {
         if (mode === 'pattern') {
-            generatePattern();
+            if (processing) return;
+            processing = true;
+            setGenerating(true);
+            setProgress(40, 'Drawing the pattern...');
+            nextPaint()
+                .then(generatePattern)
+                .finally(function () {
+                    processing = false;
+                    setGenerating(false);
+                    if (performance.now() - noticeAt > 200) setProgress(0);
+                });
             return;
         }
         if (!imageLoaded || processing) return;
         processing = true;
-        $('btn-generate').disabled = true;
-        setProgress(5, 'Processing...');
+        setGenerating(true);
+        setProgress(5, 'Starting...');
 
         // Regenerating can be undone back to the previous drawing.
         if (liveGroups().length) Editor.saveSnapshot();
@@ -766,27 +797,26 @@
             options.hatchBrightness = readOption('opt-hatch-brightness');
         }
 
-        // Call appropriate renderer - all are async and yield to keep UI responsive
-        var renderPromise;
-        try {
-            if (renderMode === 'stippling') {
-                renderPromise = LineRender.renderStippling(options);
-            } else if (isPhotoGen(renderMode)) {
-                renderPromise = renderWave(renderMode);
-            } else {
+        // Let the progress bar paint before the renderer starts its work.
+        nextPaint()
+            .then(function () {
+                if (renderMode === 'stippling') return LineRender.renderStippling(options);
+                if (isPhotoGen(renderMode)) return renderWave(renderMode);
                 // Contour tracing needs OpenCV, which is only fetched once a photo is used.
-                setProgress(3, 'Loading image tools...');
-                renderPromise = ensureOpenCV().then(function () {
+                if (typeof cv === 'undefined' || !cv.Mat) setProgress(3, 'Loading image tools...');
+                return ensureOpenCV().then(function () {
                     return renderMode === 'blind-contour'
                         ? LineRender.renderBlindContour(options)
                         : LineRender.render(options);
                 });
-            }
-        } catch (e) {
-            renderPromise = Promise.reject(e);
-        }
-
-        renderPromise
+            })
+            .then(function (result) {
+                // Pen split, cleanup and layers below run in one go; show that first.
+                setProgress(96, 'Finishing up...');
+                return nextPaint().then(function () {
+                    return result;
+                });
+            })
             .then(function (result) {
                 lastRenderResult = result;
                 var weightVar = readOption('opt-weight-var');
@@ -825,7 +855,7 @@
             })
             .finally(function () {
                 processing = false;
-                $('btn-generate').disabled = false;
+                setGenerating(false);
                 // Leave a notice from this render up; it hides itself.
                 if (performance.now() - noticeAt > 200) setProgress(0);
             });
@@ -841,6 +871,7 @@
         if (!bar || !label) return;
         clearTimeout(noticeTimer);
         show(bar);
+        bar.classList.remove('busy');
         $('progress-fill').style.width = '0%';
         label.textContent = text;
         noticeTimer = setTimeout(function () {
@@ -1018,7 +1049,15 @@
         // Sketch draws from a line-art map made by a small neural network (lineart.js).
         var prepare = Promise.resolve();
         if (gen.needsInk && gen.needsInk(params) && typeof LineArt !== 'undefined') {
-            prepare = LineArt.inkMap(params.style, $('c-input'), contentRect, params.res, setProgress)
+            prepare = LineArt.inkMap(
+                params.style,
+                $('c-input'),
+                contentRect,
+                params.res,
+                function (msg, pct) {
+                    setProgress(pct, msg);
+                }
+            )
                 .then(function (ink) {
                     params._ink = ink;
                 })
@@ -1035,22 +1074,26 @@
             params._paper = paperColor() || '#ffffff';
             params._count = penCount();
         }
-        return prepare.then(function () {
-            setProgress(90, 'Drawing strokes...');
-            var dark = makeDarkFn($('c-input'), dim.dpi, contentRect);
-            var seed = gen.seeded ? sketchSeed : 1;
-            var res = Patterns.generate(kind, params, seed, box, dark);
-            var result = drawPolylines(
-                res.lines,
-                box,
-                seed,
-                gen.name,
-                t0,
-                res.layerNames || gen.layers
-            );
-            result.note = res.note;
-            return result;
-        });
+        return prepare
+            .then(function () {
+                setProgress(90, 'Drawing strokes...');
+                return nextPaint();
+            })
+            .then(function () {
+                var dark = makeDarkFn($('c-input'), dim.dpi, contentRect);
+                var seed = gen.seeded ? sketchSeed : 1;
+                var res = Patterns.generate(kind, params, seed, box, dark);
+                var result = drawPolylines(
+                    res.lines,
+                    box,
+                    seed,
+                    gen.name,
+                    t0,
+                    res.layerNames || gen.layers
+                );
+                result.note = res.note;
+                return result;
+            });
     }
 
     /**
