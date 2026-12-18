@@ -2882,7 +2882,7 @@
         layers.forEach(function (l, li) {
             var label = l.name + (l.color ? ' (' + l.color + ')' : '');
             if (swaps && li > 0) {
-                g.push('M3 S0 ; pen up');
+                // The pen is already up after the last line.
                 g.push('G0 X0 Y0');
                 g.push('M0 ; swap to ' + label + ', then resume');
             }
