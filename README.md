@@ -90,6 +90,7 @@ Cuts the photo into pieces and draws each one in a different style, for a patchw
 
 - **Pieces:** Voronoi cells, or triangles from a jittered grid.
 - **Styles:** hatch, stipple and contour; hatch and contour; or hatch only. Hatch pieces each get their own angle and cross-hatch in the darks. Stipple pieces are tiny dots. Contour pieces are rings that echo the piece's outline.
+- **Hatch follows the form:** on by default. Hatch pieces bend their lines with the photo's edges and curves, the same as Hatching > Direction > Follow the form, each piece starting from its own angle. Turn it off for straight hatching.
 - **Smaller pieces at details:** puts more, smaller pieces where the photo is busy (faces, edges) and fewer, larger ones in flat areas.
 - Also: number of pieces, line spacing (1 mm by default), leave lights blank, gap between pieces and an outline around each piece. Reshuffle gives new pieces and styles.
 

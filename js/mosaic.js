@@ -189,6 +189,11 @@ const Mosaic = (function () {
 
     // Keep the parts of polyline L that are darker than thr, sampled every ~0.4 mm.
     function toneMask(L, thr, D, out, layer) {
+        keepRuns(L, (x, y) => D(x, y) > thr, out, layer);
+    }
+
+    // Keep the parts of polyline L where ok(x, y), sampled every ~0.4 mm.
+    function keepRuns(L, ok, out, layer) {
         let cur = null;
         const flush = function () {
             if (cur && cur.length > 1) {
@@ -204,7 +209,7 @@ const Mosaic = (function () {
             for (let k = i === 0 ? 0 : 1; k <= n; k++) {
                 const x = a[0] + ((b[0] - a[0]) * k) / n,
                     y = a[1] + ((b[1] - a[1]) * k) / n;
-                if (D(x, y) > thr) {
+                if (ok(x, y)) {
                     if (!cur) cur = [];
                     cur.push([x, y]);
                 } else flush();
@@ -254,6 +259,51 @@ const Mosaic = (function () {
         return L;
     }
 
+    // Follow the form hatching (LineRender.formHatching) inside one piece: the piece's
+    // bounding box is sampled into a 0.25 mm tone grid, then strokes are clipped to the piece.
+    const U = 0.25;
+    function formHatch(shape, th, s, lvl, D, out) {
+        let x0 = Infinity,
+            y0 = Infinity,
+            x1 = -Infinity,
+            y1 = -Infinity;
+        for (const q of shape) {
+            x0 = Math.min(x0, q[0]);
+            y0 = Math.min(y0, q[1]);
+            x1 = Math.max(x1, q[0]);
+            y1 = Math.max(y1, q[1]);
+        }
+        // Two pixels of margin, since formHatching keeps one pixel off its box edge.
+        x0 -= 2 * U;
+        y0 -= 2 * U;
+        const w = Math.ceil((x1 - x0) / U) + 4,
+            h = Math.ceil((y1 - y0) / U) + 4,
+            g = new Float32Array(w * h);
+        for (let j = 0; j < h; j++)
+            for (let i = 0; i < w; i++)
+                g[j * w + i] = 255 * (1 - D(x0 + (i + 0.5) * U, y0 + (j + 0.5) * U));
+        const passes = [
+            [0, 0.1],
+            [Math.PI / 2, 0.4],
+            [Math.PI / 4, 0.7]
+        ].map((p) => ({ angle: th + p[0], thresh: 255 * (1 - lvl(p[1])) }));
+        const strokes = LineRender.formHatching(
+            { w, h, g },
+            { x: 0, y: 0, w, h },
+            passes,
+            s / U,
+            th,
+            1
+        );
+        for (const st of strokes)
+            keepRuns(
+                st.pts.map((p) => [x0 + p[0] * U, y0 + p[1] * U]),
+                (x, y) => inside(shape, x, y),
+                out,
+                0
+            );
+    }
+
     function closed(P) {
         return P.concat([P[0]]);
     }
@@ -281,14 +331,17 @@ const Mosaic = (function () {
             if (style === 0) {
                 // Hatch: one direction in the mids, a cross direction in the darks, a third in the deepest.
                 const th = r() * Math.PI;
-                [
-                    [0, 0.1],
-                    [Math.PI / 2, 0.4],
-                    [Math.PI / 4, 0.7]
-                ].forEach(function (h) {
-                    for (const l of hatchLines(shape, th + h[0], s))
-                        toneMask(l, lvl(h[1]), D, out, 0);
-                });
+                if (P.form && typeof LineRender !== 'undefined' && LineRender.formHatching)
+                    formHatch(shape, th, s, lvl, D, out);
+                else
+                    [
+                        [0, 0.1],
+                        [Math.PI / 2, 0.4],
+                        [Math.PI / 4, 0.7]
+                    ].forEach(function (h) {
+                        for (const l of hatchLines(shape, th + h[0], s))
+                            toneMask(l, lvl(h[1]), D, out, 0);
+                    });
             } else if (style === 1) {
                 // Stipple: a jittered grid of tiny circles, kept more often where it's darker.
                 const p = s * 0.75,
@@ -363,6 +416,7 @@ const Mosaic = (function () {
                 null,
                 'all'
             ],
+            ['form', 'Hatch follows the form', 0, 1, 1, 1],
             ['count', 'Number of pieces', 8, 400, 1, 100],
             ['detail', 'Smaller pieces at details', 0, 1, 0.01, 0.6],
             ['spacing', 'Line spacing (mm)', 0.4, 4, 0.05, 1],

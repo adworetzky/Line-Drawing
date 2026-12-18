@@ -1138,6 +1138,7 @@ const LineRender = (function () {
         render: render,
         renderStippling: renderStippling,
         renderBlindContour: renderBlindContour,
+        formHatching: formHatching,
         estimatePlotTime: estimatePlotTime,
         formatPlotTime: formatPlotTime,
         simplifyPoints: simplifyPoints,
