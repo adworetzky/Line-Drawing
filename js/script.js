@@ -1057,7 +1057,8 @@
                 function (msg, pct) {
                     setProgress(pct, msg);
                 },
-                box.w
+                box.w,
+                { img: $('source-img'), place: photoPlace }
             )
                 .then(function (ink) {
                     params._ink = ink;

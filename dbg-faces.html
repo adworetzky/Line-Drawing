@@ -1,0 +1,21 @@
+<!doctype html><html><body><pre id="o">running</pre><img id="i" src="assets/testimage.jpg">
+<script src="js/lineart.js?v=d1"></script>
+<script>
+const o = document.getElementById('o'); const log = (m) => (o.textContent += '\n' + m);
+window.onerror = (m) => log('ERR ' + m);
+document.getElementById('i').onload = async function () {
+  const img = this; const c = document.createElement('canvas'); c.width = 794; c.height = 1123;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 794, 1123);
+  const s = Math.max(756 / img.naturalWidth, 1085 / img.naturalHeight);
+  const pl = { x: 19 + (756 - img.naturalWidth * s) / 2, y: 19 + (1085 - img.naturalHeight * s) / 2, w: img.naturalWidth * s, h: img.naturalHeight * s };
+  g.drawImage(img, pl.x, pl.y, pl.w, pl.h);
+  const rect = { x: 19, y: 19, w: 756, h: 1085 };
+  try {
+    const t0 = performance.now();
+    const r = await LineArt.inkMap('contour', c, rect, 768, (m) => log(m), 190, { img: img, place: pl });
+    log('main ' + r.w + 'x' + r.h + ' ms ' + Math.round(performance.now() - t0));
+    log(JSON.stringify(r.faces.map((f) => ({ x: f.x, y: f.y, w: f.w, h: f.h, crop: f.crop, ink: f.ink && [f.ink.w, f.ink.h, f.ink.ms] }))));
+  } catch (e) { log('FAIL ' + (e && (e.stack || e.message || e))); }
+  log('done');
+};
+</script></body></html>

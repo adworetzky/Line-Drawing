@@ -16,11 +16,12 @@
  * (UltraFace RFB-320 from Linzaer/Ultra-Light-Fast-Generic-Face-Detector-1MB, MIT,
  * 1.3 MB) finds faces, and the two largest get a second, closer run on a crop.
  *
- * LineArt.inkMap(style, canvas, rect, res, onStatus, mm) resolves to
+ * LineArt.inkMap(style, canvas, rect, res, onStatus, mm, photo) resolves to
  * { w, h, data: Float32Array darkness 0..1, soft, ms, faces }. faces lists each face
  * as { x, y, w, h } in 0..1 of rect, and the close-up ones add crop (same units) and
  * ink (a map like the main one). mm is the drawing's width on paper, so close-ups
- * get enough pixels for their size on the page. Results are cached per photo, crop,
+ * get enough pixels for their size on the page. photo ({ img, place }: the image and
+ * where it sits on canvas) lets close-ups read the full-size photo. Results are cached per photo, crop,
  * style and size, so moving a slider doesn't run the network again.
  */
 const LineArt = (function () {
@@ -177,7 +178,8 @@ const LineArt = (function () {
     let faceSession = null;
     const faceCache = new Map();
 
-    // Faces in rect as { x, y, w, h } in 0..1 of rect, largest first.
+    // Faces in rect as { x, y, w, h } in 0..1 of rect, largest first. The detector
+    // wants 320 x 240, so the crop is letterboxed onto white to keep faces in shape.
     async function findFaces(canvas, rect) {
         const c = document.createElement('canvas');
         c.width = 320;
@@ -185,7 +187,10 @@ const LineArt = (function () {
         const g = c.getContext('2d', { willReadFrequently: true });
         g.fillStyle = '#fff';
         g.fillRect(0, 0, 320, 240);
-        g.drawImage(canvas, rect.x, rect.y, rect.w, rect.h, 0, 0, 320, 240);
+        const k = Math.min(320 / rect.w, 240 / rect.h);
+        const ox = (320 - rect.w * k) / 2;
+        const oy = (240 - rect.h * k) / 2;
+        g.drawImage(canvas, rect.x, rect.y, rect.w, rect.h, ox, oy, rect.w * k, rect.h * k);
         const d = g.getImageData(0, 0, 320, 240).data;
         const key = hashPixels(d);
         if (faceCache.has(key)) return faceCache.get(key);
@@ -210,7 +215,12 @@ const LineArt = (function () {
         const order = [];
         for (let i = 0; i < sc.length / 2; i++) if (sc[2 * i + 1] >= 0.75) order.push(i);
         order.sort((a, b) => sc[2 * b + 1] - sc[2 * a + 1]);
-        const box = (i) => [0, 1, 2, 3].map((j) => Math.min(1, Math.max(0, bx[4 * i + j])));
+        // Detector boxes are in 0..1 of 320 x 240; bring them back to 0..1 of rect.
+        const box = (i) =>
+            [0, 1, 2, 3].map(function (j) {
+                const v = j % 2 ? (bx[4 * i + j] * 240 - oy) / (rect.h * k) : (bx[4 * i + j] * 320 - ox) / (rect.w * k);
+                return Math.min(1, Math.max(0, v));
+            });
         const iou = function (a, b) {
             const ix = Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0]));
             const iy = Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
@@ -232,7 +242,7 @@ const LineArt = (function () {
         return faces;
     }
 
-    async function inkMap(style, canvas, rect, res, onStatus, mm) {
+    async function inkMap(style, canvas, rect, res, onStatus, mm, photo) {
         if (!MODELS[style]) throw new Error('Unknown drawing style: ' + style);
         const main = await run(style, canvas, rect, res, onStatus);
         let found = [];
@@ -259,7 +269,18 @@ const LineArt = (function () {
             const r = Math.min(res, Math.max(256, Math.round((target * Math.max(x1 - x0, y1 - y0)) / fw)));
             onStatus && onStatus('Taking a closer look at the face' + (found.length > 1 ? 's' : '') + '...', 80);
             f.crop = { x: x0 / rect.w, y: y0 / rect.h, w: (x1 - x0) / rect.w, h: (y1 - y0) / rect.h };
-            f.ink = await run(style, canvas, { x: rect.x + x0, y: rect.y + y0, w: x1 - x0, h: y1 - y0 }, r, null);
+            // Close-ups read the photo itself when we know where it sits, for its full detail.
+            const cr = { x: rect.x + x0, y: rect.y + y0, w: x1 - x0, h: y1 - y0 };
+            const p = photo && photo.img && photo.img.naturalWidth && photo.place;
+            const src = p
+                ? {
+                      x: ((cr.x - p.x) * photo.img.naturalWidth) / p.w,
+                      y: ((cr.y - p.y) * photo.img.naturalHeight) / p.h,
+                      w: (cr.w * photo.img.naturalWidth) / p.w,
+                      h: (cr.h * photo.img.naturalHeight) / p.h
+                  }
+                : cr;
+            f.ink = await run(style, p ? photo.img : canvas, src, r, null);
         }
         return Object.assign({}, main, { faces: faces });
     }
