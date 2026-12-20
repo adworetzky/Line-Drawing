@@ -29,8 +29,12 @@ const Depth = (function () {
             none.note = P._depthError || 'The depth model did not run.';
             return none;
         }
-        // Soften the depth map so lines follow forms, not the model's grain.
-        const dm = Ripple.blur(Float32Array.from(M.data), M.w, M.h, Math.round((P.soften * M.w) / b.w));
+        // Even out the spacing: push depth toward its own rank, so the levels spread over
+        // the subject instead of crowding where the depth happens to change fast.
+        const hist = new Float32Array(257);
+        for (const v of M.data) hist[1 + Math.round(v * 255)]++;
+        for (let i = 1; i < 257; i++) hist[i] += hist[i - 1];
+        const dm = M.data.map((v) => (1 - P.even) * v + (P.even * hist[1 + Math.round(v * 255)]) / M.data.length);
         function depthAt(x, y) {
             const u = Math.min(M.w - 1.001, Math.max(0, ((x - b.x) / b.w) * (M.w - 1)));
             const v = Math.min(M.h - 1.001, Math.max(0, ((y - b.y) / b.h) * (M.h - 1)));
@@ -58,11 +62,19 @@ const Depth = (function () {
                 const id = i + j * W;
                 Z[id] = depthAt(x, y);
                 K[id] = D(x, y);
-                T[id] =
-                    P.levels * ((1 - P.tone) * Z[id] + P.tone * K[id]) +
-                    P.wobble * 0.9 * (N(x * ns, y * ns, 7.3) + 0.5 * N(x * ns * 2.7, y * ns * 2.7, 1.9));
+                T[id] = (1 - P.tone) * Z[id] + P.tone * K[id];
             }
         }
+        // Soften so the lines follow forms, not the photo's or the model's grain.
+        Ripple.blur(T, W, H, Math.round(P.soften / h));
+        for (let j = 0; j < H; j++)
+            for (let i = 0; i < W; i++) {
+                const x = b.x + i * h,
+                    y = b.y + j * h;
+                T[i + j * W] =
+                    P.levels * T[i + j * W] +
+                    P.wobble * 0.9 * (N(x * ns, y * ns, 7.3) + 0.5 * N(x * ns * 2.7, y * ns * 2.7, 1.9));
+            }
         const raw = Ripple.trace(T, W, H);
         // Where the ground is steep (a jaw line, an edge against the background) the levels
         // crowd into a blot. Keep only every k-th level there, so no two sit closer than gap.
@@ -129,14 +141,15 @@ const Depth = (function () {
                 '518'
             ],
             ['levels', 'Levels', 8, 150, 1, 45],
-            ['tone', 'Light shapes the lines', 0, 1, 0.01, 0.2],
-            ['soften', 'Soften depth (mm)', 0, 6, 0.1, 1],
+            ['even', 'Even out the spacing', 0, 1, 0.01, 0.7],
+            ['tone', 'Light shapes the lines', 0, 1, 0.01, 0.12],
+            ['soften', 'Soften (mm)', 0, 8, 0.1, 2],
             ['wobble', 'Wobble', 0, 1, 0.01, 0.35],
             ['gap', 'Closest lines (mm)', 0, 3, 0.05, 0.6],
             ['index', 'Index line every', 0, 10, 1, 5],
             ['far', 'Leave far background blank', 0, 0.8, 0.01, 0.08],
             ['skip', 'Leave lights blank', 0, 0.6, 0.01, 0],
-            ['min', 'Drop strokes under (mm)', 0, 10, 0.5, 2]
+            ['min', 'Drop strokes under (mm)', 0, 10, 0.5, 4]
         ]
     };
 
