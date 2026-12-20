@@ -31,8 +31,11 @@ js/
                       photo generator `sketch` in Patterns (load after patterns.js)
   mosaic.js         — Mosaic style: Voronoi or triangle pieces, each hatched, stippled or ringed;
                       registered as the photo generator `mosaic` in Patterns (load after patterns.js)
+  depth.js          — Depth contours: level lines over a depth map; registered as the photo
+                      generator `depth` in Patterns (load after ripple.js)
   lineart.js        — Runs the line-art models in models/ with onnxruntime-web and caches
-                      the ink maps Sketch draws from (load before script.js)
+                      the ink maps Sketch draws from; depthMap() runs Depth Anything V2 Small,
+                      fetched from Hugging Face (load before script.js)
 models/             — Informative Drawings ONNX models (fp16 weights, dynamic size, ~9.3 MB each),
                       plus face_rfb320.onnx (UltraFace face detector, 1.3 MB) for close-up face runs
   LineRender.js     — Processing pipeline: contour extraction, simplification, hatching, rendering

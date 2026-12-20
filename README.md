@@ -51,6 +51,7 @@ Then open `http://localhost:8000`. Opening `index.html` straight from disk (`fil
 | **Sketch (hand-drawn)** | Drawings that read as done by hand (see below) |
 | **Ripple (rings from points)** | Topographic rings spreading from points you place on the photo; lines bunch up in the darks |
 | **Mosaic (patchwork of styles)** | The photo cut into Voronoi cells or triangles, each piece drawn in its own style: hatching, stippling or contour rings |
+| **Depth contours (topographic)** | Level lines over the photo's guessed depth, like a contour map, so lines wrap around the real shape |
 | **Color layers** | Each pen draws warped rows of lines only where its color sits in the photo |
 | **Blind contour (one line)** | The whole picture as a single continuous line |
 | **Stippling (dots)** | Dots, weighted toward the darks or spread evenly |
@@ -99,6 +100,22 @@ Each style is its own layer, so with two or more pens, **Split between pens: By 
 ![Mosaic: Voronoi pieces in hatch, stipple and contour, three pens split by layer](examples/mosaic.png)
 
 *Default settings, three pens, Split between pens: By layer.*
+
+### Depth contours
+
+A small depth model (Depth Anything V2 Small, run in your browser) guesses how near each part of the photo is, and the drawing is the level lines of that depth, like a topographic map of the subject. A slow wobble keeps the lines from looking machine-made, and every fifth level is gone over twice, like the darker main lines on a hand-drawn map.
+
+- **Depth detail:** Fast, Standard or Fine. Fine sees more but takes longer.
+- **Levels:** how many lines from nearest to farthest. **Even out the spacing** spreads them over the subject instead of letting them crowd where the depth changes fast.
+- **Light shapes the lines:** mixes in the photo's light and dark so eyes and mouths show. Turn it down for buildings and other flat, busy surfaces.
+- **Closest lines:** where the surface is steep, such as a jaw or the edge of a figure, lines that would crowd into a blot are thinned out.
+- Also: soften, wobble, index line every, leave far background blank, leave lights blank and drop short strokes.
+
+Contours and index lines are separate layers, so with two pens, **Split between pens: By layer** draws the index lines in their own pen. The depth model is a 27 MB download from Hugging Face the first time it's used, then a portrait takes about 5 seconds; moving a slider redraws in under a second.
+
+![Depth contours: a portrait as level lines over its depth](examples/depth-contours.png)
+
+*Default settings, one pen.*
 
 ### Color layers
 
@@ -190,9 +207,10 @@ Line-Drawing/
 │   ├── LineRender.js   # Contours, hatching, simplification, rendering, plot time estimate
 │   ├── patterns.js     # Pattern generators, presets and pen splits
 │   ├── sketch.js       # Sketch style
-│   ├── lineart.js      # Runs the line-art models in models/
+│   ├── lineart.js      # Runs the line-art models in models/ and the depth model
 │   ├── ripple.js       # Ripple rings and the ring-center tool
 │   ├── mosaic.js       # Mosaic pieces and their styles
+│   ├── depth.js        # Depth contours
 │   ├── colorlayers.js  # Color layers and pen palettes
 │   ├── stack.js        # Pattern behind: figure mask and hidden lines
 │   ├── decor.js        # Text knockout and plot label
@@ -211,7 +229,7 @@ Line-Drawing/
 
 - **[Paper.js](http://paperjs.org/)** for vector drawing and SVG export
 - **[OpenCV.js](https://docs.opencv.org/4.x/d5/d10/tutorial_js_root.html)** for contour detection (WebAssembly, loaded the first time a photo is traced)
-- **[ONNX Runtime Web](https://onnxruntime.ai/)** for Sketch's line-art models
+- **[ONNX Runtime Web](https://onnxruntime.ai/)** for Sketch's line-art models and the depth model
 - **[@imgly/background-removal](https://github.com/imgly/background-removal-js)** for Remove background (downloaded on first use)
 - **[Simplify.js](https://mourner.github.io/simplify-js/)** for polyline simplification
 - **WebGL** shaders for image processing
@@ -224,3 +242,5 @@ This project is provided as-is for educational and personal use.
 ### Credits
 
 Sketch's line-art models are from *Learning to generate line drawings that convey geometry and semantics* (Caroline Chan, Frédo Durand, Phillip Isola, CVPR 2022; [code](https://github.com/carolineec/informative-drawings), MIT licence), as ONNX exports by [Kazuhito00/Informative-Drawings-ONNX-Sample](https://github.com/Kazuhito00/Informative-Drawings-ONNX-Sample) (MIT licence). The copies in `models/` were changed to accept any image size and to store weights in half precision. Faces are found with UltraFace RFB-320 from [Linzaer/Ultra-Light-Fast-Generic-Face-Detector-1MB](https://github.com/Linzaer/Ultra-Light-Fast-Generic-Face-Detector-1MB) (MIT licence), and each of the two largest gets a closer run of the line-art model so its eyes, nose and mouth read clearly.
+
+Depth contours use Depth Anything V2 Small (Lihe Yang and others, 2024; [code](https://github.com/DepthAnything/Depth-Anything-V2), Apache 2.0 licence for the Small model), as the 8-bit ONNX export from [onnx-community/depth-anything-v2-small](https://huggingface.co/onnx-community/depth-anything-v2-small), loaded from Hugging Face on first use.
