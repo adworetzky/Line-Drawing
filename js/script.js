@@ -1080,6 +1080,18 @@
                         ((e && e.message) || '');
                 });
         }
+        if (gen.needsDepth && typeof LineArt !== 'undefined') {
+            prepare = LineArt.depthMap($('c-input'), contentRect, +params.res, function (msg, pct) {
+                setProgress(pct, msg);
+            })
+                .then(function (map) {
+                    params._depth = map;
+                })
+                .catch(function (e) {
+                    console.error('Depth model error:', e);
+                    params._depthError = 'The depth model could not load. ' + ((e && e.message) || '');
+                });
+        }
         if (gen.needsColor) {
             params._rgb = makeColorFn($('c-input'), dim.dpi, contentRect, params.soft);
             params._pens = penColors();

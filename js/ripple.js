@@ -699,6 +699,8 @@ const Ripple = (function () {
         draw: draw,
         march: march,
         trace: trace,
+        blur: blur,
+        chaikin: chaikin,
         attach: attach,
         setActive: setActive,
         panelHTML: panelHTML,

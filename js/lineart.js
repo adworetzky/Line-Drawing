@@ -30,11 +30,19 @@ const LineArt = (function () {
     // Same URL as the import map, so background removal and this share one copy.
     const ORT_URL = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.17.1/dist/esm/ort.min.js';
     const WASM_PATH = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.17.1/dist/';
-    const MODELS = {
-        sketch: { url: 'models/opensketch_style.onnx', soft: true },
-        contour: { url: 'models/contour_style.onnx', soft: false }
-    };
     const MB = 9.3;
+    const MODELS = {
+        sketch: { url: 'models/opensketch_style.onnx', soft: true, mb: MB },
+        contour: { url: 'models/contour_style.onnx', soft: false, mb: MB },
+        // Depth Anything V2 Small (Apache-2.0), 8-bit ONNX export from onnx-community.
+        // shortcut: loaded straight from Hugging Face (allows cross-origin downloads);
+        // copy the file into models/ if that link ever goes away.
+        depth: {
+            url: 'https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model_quantized.onnx',
+            mb: 27.3,
+            label: 'depth model'
+        }
+    };
     const FACE_URL = 'models/face_rfb320.onnx';
 
     let ortPromise = null;
@@ -68,7 +76,9 @@ const LineArt = (function () {
                 const ort = await loadOrt();
                 const resp = await fetch(MODELS[style].url);
                 if (!resp.ok) throw new Error('Model download failed (' + resp.status + ')');
-                const total = +resp.headers.get('content-length') || MB * 1048576;
+                const mb = MODELS[style].mb;
+                const label = MODELS[style].label || 'drawing model';
+                const total = +resp.headers.get('content-length') || mb * 1048576;
                 const reader = resp.body && resp.body.getReader ? resp.body.getReader() : null;
                 let bytes;
                 if (reader) {
@@ -81,7 +91,7 @@ const LineArt = (function () {
                         got += chunk.value.length;
                         onStatus &&
                             onStatus(
-                                'Downloading the drawing model (' + MB + ' MB, first time only)... ' +
+                                'Downloading the ' + label + ' (' + mb + ' MB, first time only)... ' +
                                     Math.min(99, Math.round((got / total) * 100)) +
                                     '%',
                                 Math.min(60, 5 + (got / total) * 55)
@@ -96,7 +106,7 @@ const LineArt = (function () {
                 } else {
                     bytes = new Uint8Array(await resp.arrayBuffer());
                 }
-                onStatus && onStatus('Starting the drawing model...', 62);
+                onStatus && onStatus('Starting the ' + label + '...', 62);
                 return ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] });
             })().catch(function (e) {
                 delete sessions[style];
@@ -107,10 +117,11 @@ const LineArt = (function () {
     }
 
     // The crop of the photo at the model's input size, on white.
-    function inputPixels(canvas, rect, res) {
+    function inputPixels(canvas, rect, res, mult) {
+        mult = mult || 4;
         const k = res / Math.max(rect.w, rect.h);
-        const W = Math.max(8, Math.round((rect.w * k) / 4) * 4);
-        const H = Math.max(8, Math.round((rect.h * k) / 4) * 4);
+        const W = Math.max(2 * mult, Math.round((rect.w * k) / mult) * mult);
+        const H = Math.max(2 * mult, Math.round((rect.h * k) / mult) * mult);
         const c = document.createElement('canvas');
         c.width = W;
         c.height = H;
@@ -285,5 +296,44 @@ const LineArt = (function () {
         return Object.assign({}, main, { faces: faces });
     }
 
-    return { inkMap: inkMap, MODELS: MODELS, MB: MB };
+    /**
+     * Depth of the crop, for Depth contours: { w, h, data: Float32Array 0..1 with 1 the
+     * nearest, ms }. Cached like the ink maps.
+     */
+    async function depthMap(canvas, rect, res, onStatus) {
+        const px = inputPixels(canvas, rect, res, 14); // the model works in 14-pixel patches
+        const key = 'depth|' + px.W + 'x' + px.H + '|' + hashPixels(px.data);
+        if (cache.has(key)) return cache.get(key);
+        const session = await loadSession('depth', onStatus);
+        const ort = await loadOrt();
+        onStatus && onStatus('Estimating depth (AI)...', 70);
+        await new Promise(function (r) {
+            setTimeout(r, 30);
+        });
+        const t0 = performance.now();
+        const n = px.W * px.H;
+        const x = new Float32Array(3 * n);
+        const mean = [0.485, 0.456, 0.406];
+        const std = [0.229, 0.224, 0.225];
+        for (let i = 0; i < n; i++)
+            for (let c = 0; c < 3; c++) x[c * n + i] = (px.data[i * 4 + c] / 255 - mean[c]) / std[c];
+        const feeds = {};
+        feeds[session.inputNames[0]] = new ort.Tensor('float32', x, [1, 3, px.H, px.W]);
+        const out = (await session.run(feeds))[session.outputNames[0]];
+        const h = out.dims[out.dims.length - 2];
+        const w = out.dims[out.dims.length - 1];
+        // Relative depth (bigger is nearer): stretch between the 1st and 99th percentiles.
+        const y = out.data;
+        const sorted = Float32Array.from(y).sort();
+        const lo = sorted[Math.floor(sorted.length * 0.01)];
+        const hi = sorted[Math.floor(sorted.length * 0.99)];
+        const data = new Float32Array(w * h);
+        for (let i = 0; i < data.length; i++) data[i] = Math.min(1, Math.max(0, (y[i] - lo) / (hi - lo || 1)));
+        const result = { w: w, h: h, data: data, ms: Math.round(performance.now() - t0) };
+        cache.set(key, result);
+        if (cache.size > 6) cache.delete(cache.keys().next().value);
+        return result;
+    }
+
+    return { inkMap: inkMap, depthMap: depthMap, MODELS: MODELS, MB: MB };
 })();
