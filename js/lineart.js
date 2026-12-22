@@ -14,7 +14,8 @@
  * Faces: the network sees a whole photo at a few hundred pixels, so a face gets few
  * of them and its eyes, nose and mouth come out as specks. A small face detector
  * (UltraFace RFB-320 from Linzaer/Ultra-Light-Fast-Generic-Face-Detector-1MB, MIT,
- * 1.3 MB) finds faces, and the two largest get a second, closer run on a crop.
+ * 1.3 MB) finds faces, and the two largest get a second, closer run on a crop, drawn
+ * by the third style (anime), whose faces look most like the person.
  *
  * LineArt.inkMap(style, canvas, rect, res, onStatus, mm, photo) resolves to
  * { w, h, data: Float32Array darkness 0..1, soft, ms, faces }. faces lists each face
@@ -34,6 +35,9 @@ const LineArt = (function () {
     const MODELS = {
         sketch: { url: 'models/opensketch_style.onnx', soft: true, mb: MB },
         contour: { url: 'models/contour_style.onnx', soft: false, mb: MB },
+        // The third Informative Drawings style. Its faces look most like the person,
+        // so it draws the face close-ups for both Sketch styles.
+        face: { url: 'models/anime_style.onnx', soft: false, mb: MB, label: 'face model' },
         // Depth Anything V2 Small (Apache-2.0), 8-bit ONNX export from onnx-community.
         // shortcut: loaded straight from Hugging Face (allows cross-origin downloads);
         // copy the file into models/ if that link ever goes away.
@@ -268,7 +272,7 @@ const LineArt = (function () {
             faces.push(f);
             // About 7 map pixels per mm of face on paper; the main map may already have them.
             const target = Math.min(0.4 * res, Math.max(128, 7 * f.w * (mm || 190)));
-            if (n >= 2 || f.w * main.w >= 0.85 * target) continue;
+            if (n >= 2) continue;
             const fw = f.w * rect.w;
             const s = 1.6 * Math.max(fw, f.h * rect.h);
             const cx = (f.x + f.w / 2) * rect.w;
@@ -291,7 +295,8 @@ const LineArt = (function () {
                       h: (cr.h * photo.img.naturalHeight) / p.h
                   }
                 : cr;
-            f.ink = await run(style, p ? photo.img : canvas, src, r, null);
+            // Same thresholds as the page, so a face sits in its drawing.
+            f.ink = Object.assign({}, await run('face', p ? photo.img : canvas, src, r, onStatus && ((m, pct) => onStatus(m, Math.max(pct, 80)))), { soft: main.soft });
         }
         return Object.assign({}, main, { faces: faces });
     }

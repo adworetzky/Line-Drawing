@@ -1595,7 +1595,8 @@ const Sketch = (function () {
         faces.forEach(function (o, i) {
             const fr = o.ink ? inkStrokes(o.ink, o.box) : res;
             const own = (q) => inOval(o, q) && !faces.some((e, j) => j < i && inOval(e, q));
-            for (const s of judgeFace(cutStrokes(o.ink ? fr.strokes : allStrokes, own), fr, o, simple, allow)) faceKept.push(s);
+            // Faces keep what the model drew: Simplicity and Declutter thin a face into someone else.
+            for (const s of judgeFace(cutStrokes(o.ink ? fr.strokes : allStrokes, own), fr, o, 0, Math.max(allow, 3.5))) faceKept.push(s);
         });
         if (!kept.length && !faceKept.length) {
             lines.note = 'Simplicity left no lines. Try a lower value.';
@@ -1630,7 +1631,7 @@ const Sketch = (function () {
         for (const s of kept) {
             // Small features are drawn with more care than long sweeping lines.
             // Facial features get a steadier hand: a wobbly eye reads as a different face.
-            const care = clamp(s.len / 30, 0.25, 1) * (s.face ? 0.45 : 1);
+            const care = clamp(s.len / 30, 0.25, 1) * (s.face ? 0.15 : 1);
             let p = s.round ? s.pts : unstair(s.pts, 2);
             p = Patterns.rdp(p, hand.simplify * clamp(s.len / 15, 0.3, 1) * (s.face ? 0.4 : 1));
             if (!s.face) p = straighten(p, 0.012 + 0.02 * loose);
