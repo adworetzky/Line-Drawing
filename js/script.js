@@ -1838,7 +1838,7 @@
 
     function svgSettings() {
         return {
-            on: !!svgFile.item,
+            on: !!svgFile.text,
             size: +readOption('opt-svg-size'),
             x: +readOption('opt-svg-x'),
             y: +readOption('opt-svg-y'),
@@ -1865,6 +1865,8 @@
 
     function applySvg(o) {
         var k = canvasDim.dpi / 25.4;
+        // A file kept from last visit is read on first use, once paper.js is set up.
+        if (!svgFile.item) svgFile.item = SvgImport.parse(svgFile.text);
         var res = SvgImport.build(
             svgFile.item,
             o,
@@ -1904,23 +1906,24 @@
         }
     }
 
-    function setSvg(text, name, quiet) {
+    // later: a kept file, read when it is first drawn.
+    function setSvg(text, name, later) {
         try {
-            svgFile = { text: text, name: name, item: text ? SvgImport.parse(text) : null };
+            svgFile = { text: text, name: name, item: text && !later ? SvgImport.parse(text) : null };
             showSvgNote('');
         } catch (e) {
             svgFile = { text: '', name: '', item: null };
-            if (!quiet) showSvgNote(e.message || String(e));
+            showSvgNote(e.message || String(e));
         }
-        $('svg-name').textContent = svgFile.item
+        $('svg-name').textContent = svgFile.text
             ? svgFile.name
             : 'Lettering, a logo or a drawing. You can also drop the file here.';
-        $('btn-svg-clear').style.display = svgFile.item ? '' : 'none';
+        $('btn-svg-clear').style.display = svgFile.text ? '' : 'none';
         svgChanged();
     }
 
     function svgChanged() {
-        $('svg-options').style.display = svgFile.item ? '' : 'none';
+        $('svg-options').style.display = svgFile.text ? '' : 'none';
         saveSvgState();
         decorChanged();
     }
