@@ -11,7 +11,7 @@
             href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&family=Anton&family=Archivo+Black&family=DM+Serif+Display&family=Space+Mono:wght@700&display=swap"
             rel="stylesheet"
         />
-        <link rel="stylesheet" href="styles.css?v=pg2" />
+        <link rel="stylesheet" href="styles.css?v=fr1" />
         <!-- Where the background-removal library finds its own dependencies -->
         <script type="importmap">
             {
@@ -39,11 +39,12 @@
         <script src="./js/ripple.js?v=rp3" type="text/javascript"></script>
         <script src="./js/mosaic.js?v=mo3" type="text/javascript"></script>
         <script src="./js/depth.js?v=dp1" type="text/javascript"></script>
+        <script src="./js/photo.js?v=fr1" type="text/javascript"></script>
         <script src="./js/lineart.js?v=dp1" type="text/javascript"></script>
         <script src="./js/decor.js?v=pm5" type="text/javascript"></script>
         <script src="./js/stack.js?v=st1" type="text/javascript"></script>
         <script src="./js/cleanup.js?v=cl1" type="text/javascript"></script>
-        <script src="./js/script.js?v=dp1" defer></script>
+        <script src="./js/script.js?v=fr1" defer></script>
     </head>
     <body>
         <!-- Loading overlay -->
@@ -310,40 +311,124 @@
                                 <span id="bg-removal-message"></span>
                             </div>
                         </div>
+                    </div>
+                </section>
 
-                        <!-- Image positioning controls (appears after upload) -->
-                        <div id="image-position-section" style="display: none; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border);">
+                <!-- Frame and adjust the photo (controls appear after upload) -->
+                <section class="panel" data-mode-only="photo">
+                    <h3 class="panel-title" data-toggle="panel-frame">Frame and adjust</h3>
+                    <div class="panel-body" id="panel-frame">
+                        <p class="hint" id="frame-empty">Load a photo to frame it on the paper and adjust its look.</p>
+                        <div id="image-position-section" class="frame-controls" style="display: none">
                             <label class="control-label">
-                                Fit mode
+                                Fit
                                 <select id="opt-image-fit">
-                                    <option value="contain">Contain (fit within)</option>
-                                    <option value="cover" selected>Cover (fill canvas)</option>
-                                    <option value="manual">Manual (custom)</option>
+                                    <option value="cover" selected>Fill the paper</option>
+                                    <option value="contain">Fit the whole photo</option>
                                 </select>
                             </label>
-                            <div id="manual-position-controls" style="display: none;">
-                                <label class="control-label">
-                                    Scale
-                                    <div class="slider-row">
-                                        <input type="range" id="opt-image-scale" min="10" max="300" value="100" step="5" />
-                                        <span class="slider-value" data-for="opt-image-scale" data-suffix="%">100%</span>
-                                    </div>
+                            <label class="control-label">
+                                Zoom
+                                <div class="slider-row">
+                                    <input type="range" id="opt-image-scale" min="50" max="400" value="100" step="5" />
+                                    <span class="slider-value" data-for="opt-image-scale" data-suffix="%">100%</span>
+                                </div>
+                            </label>
+                            <label class="control-label">
+                                Rotate
+                                <div class="slider-row">
+                                    <input type="range" id="opt-image-rotate" min="-180" max="180" value="0" step="0.5" />
+                                    <span class="slider-value" data-for="opt-image-rotate" data-suffix="°">0°</span>
+                                </div>
+                            </label>
+                            <label class="control-label">
+                                Move left and right
+                                <div class="slider-row">
+                                    <input type="range" id="opt-image-x" min="-150" max="150" value="0" step="1" />
+                                    <span class="slider-value" data-for="opt-image-x" data-suffix="%">0%</span>
+                                </div>
+                            </label>
+                            <label class="control-label">
+                                Move up and down
+                                <div class="slider-row">
+                                    <input type="range" id="opt-image-y" min="-150" max="150" value="0" step="1" />
+                                    <span class="slider-value" data-for="opt-image-y" data-suffix="%">0%</span>
+                                </div>
+                            </label>
+                            <div class="toggle-row">
+                                <label for="opt-image-flip">Mirror</label>
+                                <label class="switch">
+                                    <input type="checkbox" id="opt-image-flip" />
+                                    <span class="slider"></span>
                                 </label>
-                                <label class="control-label">
-                                    Position X
-                                    <div class="slider-row">
-                                        <input type="range" id="opt-image-x" min="-100" max="100" value="0" step="1" />
-                                        <span class="slider-value" data-for="opt-image-x" data-suffix="%">0%</span>
-                                    </div>
+                            </div>
+                            <div class="frame-btns">
+                                <button id="btn-move-photo" class="ld-btn" type="button" aria-pressed="false">Move photo</button>
+                                <button id="btn-rotate-90" class="ld-btn" type="button">Rotate 90°</button>
+                                <button id="btn-reset-position" class="ld-btn" type="button">Reset</button>
+                            </div>
+                            <span class="hint">With Move photo on, drag the photo on the paper.</span>
+
+                            <div class="frame-subhead">Look</div>
+                            <label class="control-label">
+                                Brightness
+                                <div class="slider-row">
+                                    <input type="range" id="opt-look-brightness" min="-100" max="100" value="0" step="1" />
+                                    <span class="slider-value" data-for="opt-look-brightness">0</span>
+                                </div>
+                            </label>
+                            <label class="control-label">
+                                Contrast
+                                <div class="slider-row">
+                                    <input type="range" id="opt-look-contrast" min="-100" max="100" value="0" step="1" />
+                                    <span class="slider-value" data-for="opt-look-contrast">0</span>
+                                </div>
+                            </label>
+                            <label class="control-label">
+                                Midtones
+                                <div class="slider-row">
+                                    <input type="range" id="opt-look-midtones" min="-100" max="100" value="0" step="1" />
+                                    <span class="slider-value" data-for="opt-look-midtones">0</span>
+                                </div>
+                            </label>
+                            <label class="control-label">
+                                Black point
+                                <div class="slider-row">
+                                    <input type="range" id="opt-look-black" min="0" max="50" value="0" step="1" />
+                                    <span class="slider-value" data-for="opt-look-black" data-suffix="%">0%</span>
+                                </div>
+                            </label>
+                            <label class="control-label">
+                                White point
+                                <div class="slider-row">
+                                    <input type="range" id="opt-look-white" min="50" max="100" value="100" step="1" />
+                                    <span class="slider-value" data-for="opt-look-white" data-suffix="%">100%</span>
+                                </div>
+                            </label>
+                            <label class="control-label">
+                                Saturation
+                                <div class="slider-row">
+                                    <input type="range" id="opt-look-saturation" min="-100" max="100" value="0" step="1" />
+                                    <span class="slider-value" data-for="opt-look-saturation">0</span>
+                                </div>
+                            </label>
+                            <label class="control-label">
+                                Sharpness
+                                <div class="slider-row">
+                                    <input type="range" id="opt-look-sharpness" min="-100" max="100" value="0" step="1" />
+                                    <span class="slider-value" data-for="opt-look-sharpness">0</span>
+                                </div>
+                            </label>
+                            <div class="toggle-row">
+                                <label for="opt-look-invert">Invert</label>
+                                <label class="switch">
+                                    <input type="checkbox" id="opt-look-invert" />
+                                    <span class="slider"></span>
                                 </label>
-                                <label class="control-label">
-                                    Position Y
-                                    <div class="slider-row">
-                                        <input type="range" id="opt-image-y" min="-100" max="100" value="0" step="1" />
-                                        <span class="slider-value" data-for="opt-image-y" data-suffix="%">0%</span>
-                                    </div>
-                                </label>
-                                <button id="btn-reset-position" class="small-btn" style="margin-top: 8px;">Reset Position</button>
+                            </div>
+                            <div class="frame-btns">
+                                <button id="btn-auto-levels" class="ld-btn" type="button">Auto levels</button>
+                                <button id="btn-reset-look" class="ld-btn" type="button">Reset look</button>
                             </div>
                         </div>
                     </div>

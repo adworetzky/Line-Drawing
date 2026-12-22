@@ -1506,3 +1506,31 @@ body.dark .segmented::before {
         padding: 2px 14px 16px;
     }
 }
+
+/* Frame and adjust the photo */
+.frame-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.frame-btns {
+    display: flex;
+    gap: 6px;
+}
+.frame-btns .ld-btn {
+    flex: 1 1 0;
+    padding: 0 8px;
+}
+.frame-btns .ld-btn.active {
+    background: var(--primary-bg);
+    border-color: var(--primary-bg);
+    color: var(--primary-text);
+}
+.frame-subhead {
+    margin-top: 4px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-primary);
+}

@@ -17,6 +17,7 @@
     let autoGenDelay = 300; // Adaptive delay for auto-generate
     let contentRect = null; // Area of the canvas covered by the photo, inside the margin
     let photoPlace = null; // Where the whole photo sits on the canvas (px), before the margin clip
+    let frameBox = null; // Size of the area inside the margin (px), for dragging the photo
     let paperReady = false;
     // 'photo' traces an image; 'pattern' draws a generated pattern (no image needed).
     let mode = 'photo';
@@ -336,6 +337,9 @@
                 updateBgRemovalStatus(null, false);
                 show($('bg-removal-section'));
                 show($('image-position-section'));
+                hide($('frame-empty'));
+                // A new photo starts square to the paper, with its own look.
+                setControls(Object.assign({}, FRAME_DEFAULTS, LOOK_DEFAULTS), true);
 
                 setupCanvas();
                 // Start fetching the image library now, so tracing is ready sooner.
@@ -385,45 +389,109 @@
         } else {
             contentRect = { x: margin, y: margin, w: Math.max(0, drawW), h: Math.max(0, drawH) };
         }
+        // While the photo is dragged, only the photo under the drawing moves.
+        if (opts && opts.photoOnly) return;
         finishCanvasSetup(opts, dim, prevDim, cInput);
     }
 
-    // Draw the photo into the input canvas with the chosen fit, inside the margin.
-    function drawPhoto(ctx, img, dim, margin, drawW, drawH) {
-        var fitMode = readOption('opt-image-fit') || 'cover';
-        var scale, x, y;
+    // The photo as the drawing sees it: its look applied, then mirrored and turned. It is
+    // the <img> itself when nothing is changed, else a canvas that stands in for one.
+    var PHOTO_MAX_PX = 2400; // shortcut: look and turn work at this size, raise it if close-ups look soft
+    var LOOK_KEYS = ['brightness', 'contrast', 'midtones', 'black', 'white', 'saturation', 'sharpness', 'invert'];
+    var photoCache = {};
 
-        if (fitMode === 'contain') {
-            // Fit entire image within canvas (letterbox/pillarbox if needed)
-            scale = Math.min(drawW / img.naturalWidth, drawH / img.naturalHeight);
-            x = margin + (drawW - img.naturalWidth * scale) / 2;
-            y = margin + (drawH - img.naturalHeight * scale) / 2;
-        } else if (fitMode === 'cover') {
-            // Fill entire canvas (crop if needed)
-            scale = Math.max(drawW / img.naturalWidth, drawH / img.naturalHeight);
-            x = margin + (drawW - img.naturalWidth * scale) / 2;
-            y = margin + (drawH - img.naturalHeight * scale) / 2;
-        } else {
-            // Manual mode - use scale and position sliders
-            var scalePercent = (readOption('opt-image-scale') || 100) / 100;
-            var baseScale = Math.max(drawW / img.naturalWidth, drawH / img.naturalHeight);
-            scale = baseScale * scalePercent;
+    function readLook() {
+        var o = {};
+        LOOK_KEYS.forEach(function (k) {
+            o[k] = readOption('opt-look-' + k);
+        });
+        return o;
+    }
 
-            var xOffset = ((readOption('opt-image-x') || 0) / 100) * drawW;
-            var yOffset = ((readOption('opt-image-y') || 0) / 100) * drawH;
+    function photoSource() {
+        var img = $('source-img');
+        var deg = readOption('opt-image-rotate') || 0;
+        var flip = !!readOption('opt-image-flip');
+        var look = readLook();
+        var plain = Photo.isNeutral(look);
+        if (!deg && !flip && plain) return img;
+        var lookKey = img.src + '|' + JSON.stringify(look);
+        var key = lookKey + '|' + deg + '|' + flip;
+        if (photoCache.key === key) return photoCache.src;
 
-            x = margin + (drawW - img.naturalWidth * scale) / 2 + xOffset;
-            y = margin + (drawH - img.naturalHeight * scale) / 2 + yOffset;
+        var k = Math.min(1, PHOTO_MAX_PX / Math.max(img.naturalWidth, img.naturalHeight));
+        var w = Math.max(1, Math.round(img.naturalWidth * k));
+        var h = Math.max(1, Math.round(img.naturalHeight * k));
+        var base = img;
+        // The look goes on the upright photo, so sharpening never smears the turned edges.
+        if (!plain) {
+            if (photoCache.lookKey !== lookKey) {
+                var c = document.createElement('canvas');
+                c.width = w;
+                c.height = h;
+                var cctx = c.getContext('2d', { willReadFrequently: true });
+                cctx.drawImage(img, 0, 0, w, h);
+                var d = cctx.getImageData(0, 0, w, h);
+                Photo.adjust(d.data, w, h, look);
+                cctx.putImageData(d, 0, 0);
+                photoCache.lookKey = lookKey;
+                photoCache.look = c;
+            }
+            base = photoCache.look;
         }
+        var out = base;
+        if (deg || flip) {
+            var th = (deg * Math.PI) / 180;
+            var cs = Math.abs(Math.cos(th));
+            var sn = Math.abs(Math.sin(th));
+            out = document.createElement('canvas');
+            out.width = Math.max(1, Math.round(w * cs + h * sn));
+            out.height = Math.max(1, Math.round(w * sn + h * cs));
+            var octx = out.getContext('2d');
+            octx.translate(out.width / 2, out.height / 2);
+            octx.rotate(th);
+            if (flip) octx.scale(-1, 1);
+            octx.drawImage(base, -w / 2, -h / 2, w, h);
+        }
+        // Stand in for an <img> where the drawing code reads one (face close-ups, cut-out).
+        out.naturalWidth = out.width;
+        out.naturalHeight = out.height;
+        out.src = key;
+        photoCache.key = key;
+        photoCache.src = out;
+        return out;
+    }
 
+    // Draw the photo into the input canvas with the chosen fit, zoom, turn and offset,
+    // inside the margin.
+    function drawPhoto(ctx, img, dim, margin, drawW, drawH) {
+        var src = photoSource();
+        var th = ((readOption('opt-image-rotate') || 0) * Math.PI) / 180;
+        var cs = Math.abs(Math.cos(th));
+        var sn = Math.abs(Math.sin(th));
+        var w0 = img.naturalWidth;
+        var h0 = img.naturalHeight;
+        // The turned photo's bounding box, which is what src holds.
+        var bw = w0 * cs + h0 * sn;
+        var bh = w0 * sn + h0 * cs;
+        var scale =
+            readOption('opt-image-fit') === 'contain'
+                ? Math.min(drawW / bw, drawH / bh)
+                : // Fill: big enough that the turned photo still covers the area with no corners.
+                  Math.max((drawW * cs + drawH * sn) / w0, (drawW * sn + drawH * cs) / h0);
+        scale *= (readOption('opt-image-scale') || 100) / 100;
+        frameBox = { w: drawW, h: drawH };
+
+        var imgW = bw * scale;
+        var imgH = bh * scale;
+        var x = margin + (drawW - imgW) / 2 + ((readOption('opt-image-x') || 0) / 100) * drawW;
+        var y = margin + (drawH - imgH) / 2 + ((readOption('opt-image-y') || 0) / 100) * drawH;
         // Keep the photo inside the margin so nothing is traced in the plotter's safe area.
-        var imgW = img.naturalWidth * scale;
-        var imgH = img.naturalHeight * scale;
         ctx.save();
         ctx.beginPath();
         ctx.rect(margin, margin, drawW, drawH);
         ctx.clip();
-        ctx.drawImage(img, x, y, imgW, imgH);
+        ctx.drawImage(src, x, y, imgW, imgH);
         ctx.restore();
         photoPlace = { x: x, y: y, w: imgW, h: imgH };
 
@@ -509,6 +577,7 @@
             Ripple.setActive(mode === 'photo' && readOption('opt-render-mode') === 'ripple');
             Ripple.drawMarkers();
         }
+        updateMoveButton();
 
         fitCanvasToView();
 
@@ -1068,7 +1137,7 @@
                     setProgress(pct, msg);
                 },
                 box.w,
-                { img: $('source-img'), place: photoPlace }
+                { img: photoSource(), place: photoPlace }
             )
                 .then(function (ink) {
                     params._ink = ink;
@@ -1855,7 +1924,7 @@
         var k = dim.dpi / 25.4;
         var W = dim.widthMm;
         var H = dim.heightMm;
-        var img = $('source-img');
+        var img = photoSource();
         var page = pageBox();
         var mask = null;
         var how = '';
@@ -3060,50 +3129,134 @@
         });
     }
 
-    // ── Image positioning controls ──
+    // ── Frame and look of the photo ──
+    var FRAME_DEFAULTS = {
+        'opt-image-scale': 100,
+        'opt-image-rotate': 0,
+        'opt-image-x': 0,
+        'opt-image-y': 0,
+        'opt-image-flip': false
+    };
+    var LOOK_DEFAULTS = {};
+    LOOK_KEYS.forEach(function (k) {
+        LOOK_DEFAULTS['opt-look-' + k] = Photo.NEUTRAL[k];
+    });
+
+    var reframeQueued = false;
+    // Redraw the photo once per frame, however many controls changed.
+    function queueReframe(opts) {
+        if (!imageLoaded || mode !== 'photo' || reframeQueued) return;
+        reframeQueued = true;
+        requestAnimationFrame(function () {
+            reframeQueued = false;
+            setupCanvas(opts);
+        });
+    }
+
+    // Set controls as if moved by hand, so the photo and auto-generate follow.
+    function setControls(values, quiet) {
+        Object.keys(values).forEach(function (id) {
+            setControlValue(id, values[id]);
+            var el = $(id);
+            // setControlValue already fires change for checkboxes and selects.
+            if (!quiet && el.type === 'range') el.dispatchEvent(new Event('input'));
+        });
+    }
+
     function setupImagePositioning() {
-        const fitMode = $('opt-image-fit');
-        const manualControls = $('manual-position-controls');
-
-        // Show/hide manual controls based on fit mode
-        function updateFitModeUI() {
-            if (fitMode.value === 'manual') {
-                show(manualControls);
-            } else {
-                hide(manualControls);
-            }
-        }
-
-        fitMode.addEventListener('change', function () {
-            updateFitModeUI();
-            if (imageLoaded) setupCanvas();
+        var ids = Object.keys(FRAME_DEFAULTS).concat(Object.keys(LOOK_DEFAULTS), ['opt-image-fit']);
+        ids.forEach(function (id) {
+            var el = $(id);
+            el.addEventListener(el.type === 'range' ? 'input' : 'change', function () {
+                queueReframe();
+            });
         });
 
-        // Wire up manual control sliders to redraw
-        $('opt-image-scale').addEventListener('input', function () {
-            if (imageLoaded && fitMode.value === 'manual') setupCanvas();
+        $('btn-rotate-90').addEventListener('click', function () {
+            var v = (readOption('opt-image-rotate') || 0) + 90;
+            setControls({ 'opt-image-rotate': v > 180 ? v - 360 : v });
         });
-        $('opt-image-x').addEventListener('input', function () {
-            if (imageLoaded && fitMode.value === 'manual') setupCanvas();
-        });
-        $('opt-image-y').addEventListener('input', function () {
-            if (imageLoaded && fitMode.value === 'manual') setupCanvas();
-        });
-
-        // Reset button
         $('btn-reset-position').addEventListener('click', function () {
-            $('opt-image-scale').value = 100;
-            $('opt-image-x').value = 0;
-            $('opt-image-y').value = 0;
-            // Update slider displays
-            document.querySelector('.slider-value[data-for="opt-image-scale"]').textContent =
-                '100%';
-            document.querySelector('.slider-value[data-for="opt-image-x"]').textContent = '0%';
-            document.querySelector('.slider-value[data-for="opt-image-y"]').textContent = '0%';
-            if (imageLoaded) setupCanvas();
+            setControls(FRAME_DEFAULTS);
+        });
+        $('btn-reset-look').addEventListener('click', function () {
+            setControls(LOOK_DEFAULTS);
+        });
+        $('btn-auto-levels').addEventListener('click', function () {
+            var img = $('source-img');
+            if (!imageLoaded || !img.naturalWidth) return;
+            var k = Math.min(1, 400 / Math.max(img.naturalWidth, img.naturalHeight));
+            var c = document.createElement('canvas');
+            c.width = Math.max(1, Math.round(img.naturalWidth * k));
+            c.height = Math.max(1, Math.round(img.naturalHeight * k));
+            var ctx = c.getContext('2d', { willReadFrequently: true });
+            ctx.drawImage(img, 0, 0, c.width, c.height);
+            var lv = Photo.autoLevels(ctx.getImageData(0, 0, c.width, c.height).data);
+            setControls({ 'opt-look-black': lv.black, 'opt-look-white': lv.white });
         });
 
-        updateFitModeUI();
+        setupMovePhotoTool();
+    }
+
+    // Move photo: drag the photo on the paper. A paper.js tool like the Ripple centers.
+    var moveTool = null;
+    function moveToolOn() {
+        return !!moveTool && paper.tool === moveTool;
+    }
+    function updateMoveButton() {
+        var b = $('btn-move-photo');
+        var on = moveToolOn();
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', on);
+        b.textContent = on ? 'Moving photo' : 'Move photo';
+    }
+    function setupMovePhotoTool() {
+        $('btn-move-photo').addEventListener('click', function () {
+            if (!paperReady) return;
+            if (moveToolOn()) {
+                $('tool-select').click();
+                return;
+            }
+            if (!moveTool) {
+                moveTool = new paper.Tool();
+                moveTool.name = 'move-photo';
+                var down = null;
+                var start = null;
+                moveTool.onMouseDown = function (e) {
+                    if (!imageLoaded || mode !== 'photo' || !frameBox) return;
+                    down = e.point;
+                    start = [readOption('opt-image-x') || 0, readOption('opt-image-y') || 0];
+                };
+                moveTool.onMouseDrag = function (e) {
+                    if (!down) return;
+                    var clampPct = function (v) {
+                        return Math.max(-150, Math.min(150, Math.round(v)));
+                    };
+                    setControlValue('opt-image-x', clampPct(start[0] + ((e.point.x - down.x) / frameBox.w) * 100));
+                    setControlValue('opt-image-y', clampPct(start[1] + ((e.point.y - down.y) / frameBox.h) * 100));
+                    queueReframe({ photoOnly: true });
+                };
+                moveTool.onMouseUp = function () {
+                    if (!down) return;
+                    down = null;
+                    setupCanvas();
+                    scheduleAutoGenerate();
+                };
+            }
+            moveTool.activate();
+            document.querySelectorAll('.tool-group .tool-btn').forEach(function (b) {
+                b.classList.remove('active');
+            });
+            $('c-output').style.cursor = 'move';
+            // Show the photo while it is being framed.
+            $('c-input').classList.remove('hide-source');
+            $('btn-toggle-source').classList.add('active');
+            updateMoveButton();
+        });
+        document.addEventListener('click', function (e) {
+            // Another canvas tool (or Ripple's centers) was picked.
+            if (e.target.closest('.tool-group .tool-btn, #btn-ripple-place')) setTimeout(updateMoveButton, 0);
+        });
     }
 
     // ── Background option ──
