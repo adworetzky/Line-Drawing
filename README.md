@@ -41,6 +41,16 @@ Then open `http://localhost:8000`. Opening `index.html` straight from disk (`fil
 6. **Edit** individual strokes with the toolbar.
 7. **Export** as SVG, PNG, G-code or a multi-color SVG.
 
+### Sample photos
+
+No photo handy? **Or try a sample** under Source image (or **Try a sample** on the empty page) loads one of three photos from `samples/`. A link does the same, which is handy for testing:
+
+- [?sample=portrait](https://adworetzky.github.io/Line-Drawing/?sample=portrait)
+- [?sample=laughing](https://adworetzky.github.io/Line-Drawing/?sample=laughing)
+- [?sample=building](https://adworetzky.github.io/Line-Drawing/?sample=building)
+
+Credits: laughing portrait by [Michael Dam](https://unsplash.com/photos/mEZ3PoFGs_k) on Unsplash (Unsplash License); Bradbury Building, Los Angeles, by Carol M. Highsmith, Library of Congress (public domain); portrait from the repo's original test image (`assets/testimage.jpg`, source not recorded). The samples are 1600 px copies of the photos in `assets/`.
+
 ## Photo mode
 
 ### Render modes
@@ -226,7 +236,8 @@ Line-Drawing/
 │   ├── simplify.js     # Ramer-Douglas-Peucker (third-party)
 │   └── opencv.js       # OpenCV WebAssembly loader (third-party)
 ├── models/             # Informative Drawings line-art models (ONNX)
-├── assets/             # Sample images and paper texture
+├── assets/             # Original sample images and paper texture
+├── samples/            # Web-size sample photos (portrait, laughing, building), loaded by ?sample=
 ├── examples/           # README example images
 └── output/             # Older example output images
 ```

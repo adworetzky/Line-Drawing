@@ -11,7 +11,7 @@
             href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;800&family=Anton&family=Archivo+Black&family=DM+Serif+Display&family=Space+Mono:wght@700&display=swap"
             rel="stylesheet"
         />
-        <link rel="stylesheet" href="styles.css?v=fr1" />
+        <link rel="stylesheet" href="styles.css?v=sm1" />
         <!-- Where the background-removal library finds its own dependencies -->
         <script type="importmap">
             {
@@ -45,7 +45,7 @@
         <script src="./js/stack.js?v=st1" type="text/javascript"></script>
         <script src="./js/svgimport.js?v=sv1" type="text/javascript"></script>
         <script src="./js/cleanup.js?v=cl1" type="text/javascript"></script>
-        <script src="./js/script.js?v=sv1" defer></script>
+        <script src="./js/script.js?v=sm1" defer></script>
     </head>
     <body>
         <!-- Loading overlay -->
@@ -300,6 +300,12 @@
                         <div class="source-preview" id="source-preview" style="display: none">
                             <img id="preview-img" alt="Source preview" />
                             <button id="btn-change-image" class="small-btn">Change</button>
+                        </div>
+                        <div class="sample-row" id="sample-row">
+                            <span>Or try a sample:</span>
+                            <button class="small-btn" type="button" data-sample="portrait">Portrait</button>
+                            <button class="small-btn" type="button" data-sample="laughing">Laughing</button>
+                            <button class="small-btn" type="button" data-sample="building">Building</button>
                         </div>
 
                         <!-- Background removal option (appears after upload) -->
@@ -1295,6 +1301,7 @@
                     <p>Or start from a pattern: flow fields, ridgelines, lettering and more</p>
                     <div class="empty-actions">
                         <button id="btn-empty-upload" class="ld-btn" type="button">Upload a photo</button>
+                        <button class="ld-btn" type="button" data-sample="laughing">Try a sample</button>
                         <button id="btn-empty-pattern" class="ld-btn" type="button">Start with a pattern</button>
                     </div>
                 </div>

@@ -48,7 +48,8 @@ models/             — Informative Drawings ONNX models (fp16 weights, dynamic 
   gpu.js            — WebGL shader programs (grayscale, threshold, Sobel, blur) with CPU fallback
   simplify.js       — Third-party RDP simplification algorithm (do not modify)
   opencv.js         — OpenCV WASM loader (do not modify)
-assets/             — Sample images and paper texture
+assets/             — Original sample images and paper texture
+samples/            — Web-size sample photos, loaded by ?sample=name or the sample buttons
 output/             — Example output images
 ```
 
@@ -108,7 +109,8 @@ npm run serve          # Start local dev server on port 8000
 
 No automated test suite. To manually verify changes:
 1. Serve the app with `npm run serve`
-2. Load a sample image from `assets/`
+2. Open the page with `?sample=portrait`, `?sample=laughing` or `?sample=building` to load a
+   photo from `samples/` (no file upload needed; same path as an upload)
 3. Try different presets (Sketch, Technical, Hatched, Minimal, Bold)
 4. Adjust processing parameters and click Generate
 5. Test editor tools (Select, Pan, Erase) and undo/redo

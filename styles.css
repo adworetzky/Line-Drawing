@@ -688,6 +688,16 @@ body.dark .segmented::before {
     transform: none;
 }
 
+.sample-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
 /* Pattern picker */
 .pattern-gens {
     display: grid;

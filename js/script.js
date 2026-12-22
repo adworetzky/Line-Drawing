@@ -3260,6 +3260,20 @@
         $('btn-change-image').addEventListener('click', function () {
             fileInput.click();
         });
+
+        document.querySelectorAll('[data-sample]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                loadSample(btn.getAttribute('data-sample'));
+            });
+        });
+    }
+
+    // Sample photos in samples/, also opened by link: ?sample=portrait|laughing|building.
+    var SAMPLES = ['portrait', 'laughing', 'building'];
+    function loadSample(name) {
+        if (SAMPLES.indexOf(name) < 0) return;
+        if (mode !== 'photo') setMode('photo');
+        loadImage('samples/' + name + '.jpg');
     }
 
     // ── Background removal toggle ──
@@ -4362,6 +4376,7 @@
         }
         if (/^#pattern/.test(location.hash)) startMode = 'pattern';
         setMode(startMode, { quiet: true });
+        loadSample(new URLSearchParams(location.search).get('sample'));
 
         // Hide loading
         $('loading-overlay').classList.add('hidden');
