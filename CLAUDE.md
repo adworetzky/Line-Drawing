@@ -42,7 +42,8 @@ js/
                       the ink maps Sketch draws from; depthMap() runs Depth Anything V2 Small,
                       fetched from Hugging Face (load before script.js)
 models/             — Informative Drawings ONNX models (fp16 weights, dynamic size, ~9.3 MB each),
-                      plus face_rfb320.onnx (UltraFace face detector, 1.3 MB) for close-up face runs
+                      plus face_rfb320.onnx (UltraFace face detector, 1.3 MB); face close-ups are drawn by
+                      anime_style.onnx (the third Informative Drawings style) for both Sketch styles
   LineRender.js     — Processing pipeline: contour extraction, simplification, hatching, rendering
   editor.js         — Interactive editing: select/pan/erase tools, undo/redo history
   gpu.js            — WebGL shader programs (grayscale, threshold, Sobel, blur) with CPU fallback
