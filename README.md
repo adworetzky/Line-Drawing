@@ -58,7 +58,7 @@ Credits: laughing portrait by [Michael Dam](https://unsplash.com/photos/mEZ3PoFG
 | Mode | What it draws |
 |------|---------------|
 | **Contour lines** | Lines along brightness levels or edges (brightness threshold, Canny edges or adaptive threshold), with optional hatching for tone |
-| **Sketch (hand-drawn)** | Drawings that read as done by hand (see below) |
+| **Sketch (hand-drawn)** | Drawings that read as done by hand (see below). The mode a photo starts in |
 | **Ripple (rings from points)** | Topographic rings spreading from points you place on the photo; lines bunch up in the darks |
 | **Mosaic (patchwork of styles)** | The photo cut into Voronoi cells or triangles, each piece drawn in its own style: hatching, stippling or contour rings |
 | **Depth contours (topographic)** | Level lines over the photo's guessed depth, like a contour map, so lines wrap around the real shape |

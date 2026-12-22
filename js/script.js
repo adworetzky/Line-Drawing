@@ -4046,6 +4046,8 @@
             updateRenderModeUI();
             scheduleAutoGenerate();
         });
+        // Sketch is the first style a photo gets, so it starts with its own pen too.
+        if ($('opt-render-mode').value === 'sketch') setControlValue('opt-stroke-width', SKETCH_PEN_MM);
         updateRenderModeUI();
     }
 
