@@ -697,6 +697,9 @@ body.dark .segmented::before {
     font-size: 12px;
     color: var(--text-secondary);
 }
+.sample-row span {
+    flex-basis: 100%;
+}
 
 /* Pattern picker */
 .pattern-gens {
