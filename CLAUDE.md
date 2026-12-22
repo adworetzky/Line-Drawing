@@ -36,6 +36,8 @@ js/
   photo.js          — Photo look (levels, contrast, saturation, sharpness, invert) applied to
                       the photo before any style; script.js photoSource() also mirrors and turns
                       it and hands styles a canvas that stands in for the <img> (load before script.js)
+  svgimport.js      — Your SVG: sanitizes and reads an SVG with paper.js, places it in mm,
+                      hatches fills (scanline, nonzero/even-odd) and masks the drawing under it
   lineart.js        — Runs the line-art models in models/ with onnxruntime-web and caches
                       the ink maps Sketch draws from; depthMap() runs Depth Anything V2 Small,
                       fetched from Hugging Face (load before script.js)
