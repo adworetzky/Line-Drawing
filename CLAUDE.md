@@ -33,6 +33,8 @@ js/
                       registered as the photo generator `mosaic` in Patterns (load after patterns.js)
   depth.js          — Depth contours: level lines over a depth map; registered as the photo
                       generator `depth` in Patterns (load after ripple.js)
+  svgimport.js      — Your SVG: sanitizes and reads an SVG with paper.js, places it in mm,
+                      hatches fills (scanline, nonzero/even-odd) and masks the drawing under it
   lineart.js        — Runs the line-art models in models/ with onnxruntime-web and caches
                       the ink maps Sketch draws from; depthMap() runs Depth Anything V2 Small,
                       fetched from Hugging Face (load before script.js)

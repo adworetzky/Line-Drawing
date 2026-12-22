@@ -1328,15 +1328,21 @@
 
     // ── Pens ──
 
-    // The pen the pattern behind uses, when it is kept for the pattern alone; -1 otherwise.
+    // Pens kept for the pattern behind or your SVG alone, so the drawing keeps off them.
     // Color layers give every pen its own color of the photo, so they never give one up.
-    function reservedPatternPen() {
+    function reservedPens() {
         var pens = penCount();
-        if (pens < 2 || mode !== 'photo' || colorLayersOn()) return -1;
-        if (!readOption('opt-stack-on') || !readOption('opt-stack-reserve')) return -1;
-        var v = readOption('opt-stack-pen') || 'last';
-        var pen = v === 'last' ? 3 : parseInt(v) || 0;
-        return Math.min(pens - 1, pen);
+        if (pens < 2 || colorLayersOn()) return [];
+        var out = [];
+        if (mode === 'photo' && readOption('opt-stack-on') && readOption('opt-stack-reserve')) {
+            var v = readOption('opt-stack-pen') || 'last';
+            out.push(Math.min(pens - 1, v === 'last' ? 3 : parseInt(v) || 0));
+        }
+        if (svgSettings().on && readOption('opt-svg-reserve')) {
+            var sp = Math.min(pens - 1, svgPen());
+            if (out.indexOf(sp) < 0) out.push(sp);
+        }
+        return out.length < pens ? out : [];
     }
 
     // Share the current drawing's lines between pens (or put them back in their own
@@ -1357,20 +1363,18 @@
             : { x: 0, y: 0, w: canvasDim.widthMm, h: canvasDim.heightMm };
         // With a pattern behind, its pen can be kept for the pattern alone, so the
         // figure is shared out over the other pens and none of it lands on that pen.
-        var reserved = reservedPatternPen();
+        var reserved = reservedPens();
+        var free = [];
+        for (var fp = 0; fp < pens; fp++) if (reserved.indexOf(fp) < 0) free.push(fp);
         var basePick = Patterns.penPicker(
-            reserved < 0 ? pens : pens - 1,
+            free.length,
             penSplitMode(),
             box,
             mode === 'pattern' ? pattern.seed : 1
         );
-        var pick =
-            reserved < 0
-                ? basePick
-                : function (i, x, y, layer) {
-                      var n = basePick(i, x, y, layer);
-                      return n >= reserved ? n + 1 : n;
-                  };
+        var pick = function (i, x, y, layer) {
+            return free[basePick(i, x, y, layer)];
+        };
         var hidden = {};
         var items = [];
         groups.forEach(function (g) {
@@ -1751,8 +1755,10 @@
         var ko = knockoutSettings();
         var lab = labelSettings();
         var st = stackSettings();
+        var sv = svgSettings();
         if (!st.on) showStackNote('');
-        if (!ko.on && !lab.on && !st.on && !baseDrawing) {
+        if (!sv.on) showSvgNote('');
+        if (!ko.on && !lab.on && !st.on && !sv.on && !baseDrawing) {
             if (fresh) cleanupDrawing(true);
             return Promise.resolve();
         }
@@ -1760,13 +1766,13 @@
         return fontReady.then(function () {
             if (token !== decorToken || !liveGroups().length) return;
             if (baseDrawing) restoreDrawing(baseDrawing);
-            if (!ko.on && !lab.on && !st.on) {
+            if (!ko.on && !lab.on && !st.on && !sv.on) {
                 baseDrawing = null;
             } else {
                 if (!baseDrawing) {
                     // The drawing was shared out before the pattern was on: share it out
                     // again so it keeps off the pattern's pen.
-                    if (reservedPatternPen() >= 0) applyPenSplit();
+                    if (reservedPens().length) applyPenSplit();
                     baseDrawing = snapshotDrawing();
                 }
                 // The pattern goes in first, so the text knockout cuts it too.
@@ -1780,10 +1786,21 @@
                 }
                 try {
                     if (ko.on) applyKnockout(ko);
-                    if (lab.on) applyLabel(lab);
                 } catch (e) {
                     console.error('Text error:', e);
                     showNotice('The text could not be added: ' + (e.message || e));
+                }
+                try {
+                    if (sv.on) applySvg(sv);
+                } catch (e) {
+                    console.error('SVG error:', e);
+                    showSvgNote('Your SVG could not be drawn: ' + (e.message || e));
+                }
+                try {
+                    if (lab.on) applyLabel(lab);
+                } catch (e) {
+                    console.error('Label error:', e);
+                    showNotice('The label could not be added: ' + (e.message || e));
                 }
             }
             cleanupDrawing(true);
@@ -1811,6 +1828,154 @@
         panel.addEventListener('input', decorChanged);
         panel.addEventListener('change', decorChanged);
         decorChanged();
+    }
+
+    // ── Your own SVG, laid over the drawing ──
+    // Its lines plot as they are, filled shapes are hatched, and the drawing underneath
+    // can be cut away inside its shapes. The file and its settings are kept in the browser.
+    var SVG_KEY = 'ld-svg';
+    var svgFile = { text: '', name: '', item: null };
+
+    function svgSettings() {
+        return {
+            on: !!svgFile.item,
+            size: +readOption('opt-svg-size'),
+            x: +readOption('opt-svg-x'),
+            y: +readOption('opt-svg-y'),
+            rot: +readOption('opt-svg-rot'),
+            fills: readOption('opt-svg-fills'),
+            spacing: +readOption('opt-svg-spacing') || 0.8,
+            angle: +readOption('opt-svg-angle'),
+            hide: !!readOption('opt-svg-hide'),
+            gap: +readOption('opt-svg-gap') || 0,
+            pen: readOption('opt-svg-pen')
+        };
+    }
+
+    function svgPen() {
+        var v = readOption('opt-svg-pen');
+        return v === 'dark' ? darkestPen() : parseInt(v) || 0;
+    }
+
+    function showSvgNote(text) {
+        var el = $('svg-note');
+        el.textContent = text;
+        el.style.display = text ? '' : 'none';
+    }
+
+    function applySvg(o) {
+        var k = canvasDim.dpi / 25.4;
+        var res = SvgImport.build(
+            svgFile.item,
+            o,
+            pageBox(),
+            canvasDim.widthMm,
+            canvasDim.heightMm,
+            penWidthPx(canvasDim.dpi) / k
+        );
+        if (res.mask) Decor.knockout(liveGroups(), res.mask, k, false, Patterns.rdp);
+        if (res.lines.length) addDecorLines(res.lines, svgPen(), 'Your SVG');
+        showSvgNote(
+            !res.lines.length && !res.mask
+                ? 'Nothing in this SVG can be plotted. Text has to be turned into outlines first.'
+                : res.text
+                  ? 'Text in the SVG is left out. Turn it into outlines in your drawing app to plot it.'
+                  : ''
+        );
+    }
+
+    function saveSvgState() {
+        var state = { text: svgFile.text, name: svgFile.name, opts: {} };
+        $('panel-svg')
+            .querySelectorAll('input[id^="opt-svg-"], select[id^="opt-svg-"]')
+            .forEach(function (el) {
+                state.opts[el.id] = el.type === 'checkbox' ? el.checked : el.value;
+            });
+        try {
+            localStorage.setItem(SVG_KEY, JSON.stringify(state));
+        } catch (e) {
+            // Too big to keep: it still works until the page is reloaded.
+            try {
+                state.text = '';
+                localStorage.setItem(SVG_KEY, JSON.stringify(state));
+            } catch (e2) {
+                /* ignore */
+            }
+        }
+    }
+
+    function setSvg(text, name, quiet) {
+        try {
+            svgFile = { text: text, name: name, item: text ? SvgImport.parse(text) : null };
+            showSvgNote('');
+        } catch (e) {
+            svgFile = { text: '', name: '', item: null };
+            if (!quiet) showSvgNote(e.message || String(e));
+        }
+        $('svg-name').textContent = svgFile.item
+            ? svgFile.name
+            : 'Lettering, a logo or a drawing. You can also drop the file here.';
+        $('btn-svg-clear').style.display = svgFile.item ? '' : 'none';
+        svgChanged();
+    }
+
+    function svgChanged() {
+        $('svg-options').style.display = svgFile.item ? '' : 'none';
+        saveSvgState();
+        decorChanged();
+    }
+
+    function readSvgFile(file) {
+        if (!file) return;
+        if (!/\.svg$/i.test(file.name) && file.type !== 'image/svg+xml') {
+            showSvgNote('That file is not an SVG.');
+            return;
+        }
+        file.text().then(function (t) {
+            setSvg(t, file.name);
+        });
+    }
+
+    function setupSvg() {
+        var panel = $('panel-svg');
+        try {
+            var saved = JSON.parse(localStorage.getItem(SVG_KEY) || 'null');
+            if (saved) {
+                Object.keys(saved.opts || {}).forEach(function (id) {
+                    var el = $(id);
+                    if (!el) return;
+                    if (el.type === 'checkbox') el.checked = !!saved.opts[id];
+                    else if (el.type === 'range') setControlValue(id, saved.opts[id]);
+                    else el.value = saved.opts[id];
+                });
+                if (saved.text) setSvg(saved.text, saved.name || 'Your SVG', true);
+            }
+        } catch (e) {
+            /* ignore */
+        }
+        $('btn-svg-pick').addEventListener('click', function () {
+            $('svg-file').click();
+        });
+        $('svg-file').addEventListener('change', function () {
+            readSvgFile(this.files && this.files[0]);
+            this.value = '';
+        });
+        $('btn-svg-clear').addEventListener('click', function () {
+            setSvg('', '');
+        });
+        panel.addEventListener('dragover', function (e) {
+            e.preventDefault();
+        });
+        panel.addEventListener('drop', function (e) {
+            e.preventDefault();
+            readSvgFile(e.dataTransfer.files && e.dataTransfer.files[0]);
+        });
+        panel.addEventListener('input', function (e) {
+            if (e.target.id && e.target.id.indexOf('opt-svg-') === 0) svgChanged();
+        });
+        panel.addEventListener('change', function (e) {
+            if (e.target.id && e.target.id.indexOf('opt-svg-') === 0) svgChanged();
+        });
     }
 
     // ── Pattern behind the photo (layer stacking with hidden lines) ──
@@ -3612,7 +3777,7 @@
             .querySelectorAll('#sidebar-left input, #sidebar-left select')
             .forEach(function (el) {
                 if (el.id === 'opt-auto-generate' || el.id === 'file-input') return;
-                if (el.closest('#pattern-params, #wave-options, #panel-text, #panel-cleanup')) return;
+                if (el.closest('#pattern-params, #wave-options, #panel-text, #panel-svg, #panel-cleanup')) return;
                 var evt = el.type === 'range' ? 'input' : 'change';
                 el.addEventListener(evt, function () {
                     // These change the look of the drawing without tracing the photo again.
@@ -4016,6 +4181,11 @@
         setupCleanup();
         setupPens();
         setupDecor();
+        try {
+            setupSvg();
+        } catch (e) {
+            console.error('SVG setup error:', e);
+        }
         try {
             setupStack();
         } catch (e) {

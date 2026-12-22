@@ -152,6 +152,10 @@ A pattern from Pattern mode sits behind the photo drawing, and its lines stop at
 - **Text knockout:** big type over the drawing. Lines can stop at the letters, run only inside them, or be outlined. Fonts include Anton, Archivo Black, DM Serif Display, Space Mono, Inter and Georgia, with size, position, rotation, line spacing and gap controls.
 - **Plot label:** a small hand-lettered label in a corner or up the right side, drawn with the darkest pen or one you pick. `{title}`, `{date}`, `{size}`, `{pens}` and `{seed}` fill themselves in.
 
+## Your SVG
+
+Drop in your own lettering, logo or drawing as an SVG (works in both modes). Its stroked lines plot as they are, filled shapes are hatched and outlined (or just one of the two), and the drawing underneath stops at its edges, with a gap you set. Size, position and rotation are sliders. It can go on its own pen, kept for the SVG alone. White fills hide the drawing without being drawn. Text inside the SVG has to be turned into outlines first; embedded pictures are left out.
+
 ## Plot cleanup
 
 On by default. Before you export, it drops tiny specks, joins strokes whose ends touch, lets strokes draw in either direction and reorders them to cut pen travel. Strokes only join others on the same pen, width and color, so pen layers stay separate. The statistics show the plot time before cleanup next to the time after.
@@ -214,6 +218,7 @@ Line-Drawing/
 │   ├── colorlayers.js  # Color layers and pen palettes
 │   ├── stack.js        # Pattern behind: figure mask and hidden lines
 │   ├── decor.js        # Text knockout and plot label
+│   ├── svgimport.js    # Your SVG: read, place, hatch fills, hide the drawing underneath
 │   ├── cleanup.js      # Plot cleanup pass
 │   ├── editor.js       # Select, pan, erase, undo and redo
 │   ├── gpu.js          # WebGL image processing with CPU fallback
