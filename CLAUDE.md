@@ -33,6 +33,9 @@ js/
                       registered as the photo generator `mosaic` in Patterns (load after patterns.js)
   depth.js          — Depth contours: level lines over a depth map; registered as the photo
                       generator `depth` in Patterns (load after ripple.js)
+  photo.js          — Photo look (levels, contrast, saturation, sharpness, invert) applied to
+                      the photo before any style; script.js photoSource() also mirrors and turns
+                      it and hands styles a canvas that stands in for the <img> (load before script.js)
   lineart.js        — Runs the line-art models in models/ with onnxruntime-web and caches
                       the ink maps Sketch draws from; depthMap() runs Depth Anything V2 Small,
                       fetched from Hugging Face (load before script.js)

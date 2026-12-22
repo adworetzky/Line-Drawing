@@ -35,7 +35,7 @@ Then open `http://localhost:8000`. Opening `index.html` straight from disk (`fil
 
 1. **Choose Photo or Pattern** at the top of the settings. In Pattern mode, pick a pattern, a preset and a seed, then skip to Generate.
 2. **Load a photo** by dropping it on the source panel or clicking to browse. It shows faintly on the canvas so you can line up the composition. **Remove background (AI)** cuts the subject out of its background.
-3. **Position it** with Fit mode: Contain, Cover or Manual (scale and position sliders).
+3. **Frame and adjust it** in the Frame and adjust panel: fill the paper or fit the whole photo, zoom, rotate (Rotate 90° for sideways photos), mirror, and move it with the sliders or by dragging it on the paper with **Move photo** on. Under **Look**, set brightness, contrast, midtones, black and white points (or **Auto levels**), saturation, sharpness (below zero softens) and invert. Every render mode draws from the framed, adjusted photo.
 4. **Pick a preset** or a render mode, then tune the settings.
 5. **Generate**, or turn on **Auto** to redraw whenever a setting changes.
 6. **Edit** individual strokes with the toolbar.
@@ -207,6 +207,7 @@ Line-Drawing/
 │   ├── LineRender.js   # Contours, hatching, simplification, rendering, plot time estimate
 │   ├── patterns.js     # Pattern generators, presets and pen splits
 │   ├── sketch.js       # Sketch style
+│   ├── photo.js        # Photo look: levels, contrast, saturation, sharpness, invert
 │   ├── lineart.js      # Runs the line-art models in models/ and the depth model
 │   ├── ripple.js       # Ripple rings and the ring-center tool
 │   ├── mosaic.js       # Mosaic pieces and their styles
