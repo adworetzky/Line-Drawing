@@ -33,10 +33,11 @@
         <script src="./js/gpu.js" type="text/javascript"></script>
         <script src="./js/editor.js" type="text/javascript"></script>
         <script src="./js/LineRender.js?v=fh3" type="text/javascript"></script>
-        <script src="./js/patterns.js?v=pm5" type="text/javascript"></script>
+        <script src="./js/patterns.js?v=gr1" type="text/javascript"></script>
         <script src="./js/colorlayers.js?v=pm5" type="text/javascript"></script>
         <script src="./js/sketch.js?v=af1" type="text/javascript"></script>
         <script src="./js/ripple.js?v=rp3" type="text/javascript"></script>
+        <script src="./js/growth.js?v=gr1" type="text/javascript"></script>
         <script src="./js/mosaic.js?v=mo3" type="text/javascript"></script>
         <script src="./js/depth.js?v=dp1" type="text/javascript"></script>
         <script src="./js/photo.js?v=fr1" type="text/javascript"></script>
@@ -45,7 +46,7 @@
         <script src="./js/stack.js?v=st1" type="text/javascript"></script>
         <script src="./js/svgimport.js?v=sv1" type="text/javascript"></script>
         <script src="./js/cleanup.js?v=cl1" type="text/javascript"></script>
-        <script src="./js/script.js?v=sd1" defer></script>
+        <script src="./js/script.js?v=gr1" defer></script>
     </head>
     <body>
         <!-- Loading overlay -->
@@ -837,6 +838,13 @@
                                     <option value="auto">Cut-out if there is one</option>
                                     <option value="cutout">Cut-out from Remove background</option>
                                     <option value="lines">Outline of the drawing</option>
+                                </select>
+                            </label>
+                            <label class="control-label">
+                                Where
+                                <select id="opt-stack-place">
+                                    <option value="behind">Behind the figure</option>
+                                    <option value="inside">Inside the figure</option>
                                 </select>
                             </label>
                             <label class="control-label">

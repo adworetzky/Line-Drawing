@@ -1542,7 +1542,10 @@ const Patterns = (function () {
         ['Script slant', 'text', { txt: 'HELLO\nWORLD', slant: 0.3, round: 4, pass: 1 }],
         ['One-line squiggle', 'squiggle', {}],
         ['Loose scribble', 'squiggle', { rows: 50, amp: 1.3, freq: 0.3, join: 1 }],
-        ['Record groove', 'spiral', {}]
+        ['Record groove', 'spiral', {}],
+        ['Brain coral', 'growth', {}],
+        ['Colonies', 'growth', { starts: 6, fold: 0.8, vary: 0.4 }],
+        ['Half grown', 'growth', { spacing: 1.6, fill: 45, vary: 0.2 }]
     ];
 
     function defaults(gen) {

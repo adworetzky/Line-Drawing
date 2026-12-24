@@ -1726,7 +1726,10 @@
         var mask = Decor.makeMask(o, page, canvasDim.widthMm, canvasDim.heightMm);
         if (!mask) return;
         var k = canvasDim.dpi / 25.4;
-        Decor.knockout(liveGroups(), mask, k, o.inside, Patterns.rdp);
+        // Growth already keeps to the letters; cutting it would break its loops.
+        if (!(mode === 'pattern' && pattern.gen === 'growth')) {
+            Decor.knockout(liveGroups(), mask, k, o.inside, Patterns.rdp);
+        }
         if (o.outline) {
             var outlines = Decor.outline(mask).map(function (l) {
                 return Patterns.rdp(l, 0.04);
@@ -2074,6 +2077,7 @@
             seed: stack.seed,
             shape: readOption('opt-stack-shape') || 'auto',
             gap: +readOption('opt-stack-gap') || 0,
+            inside: readOption('opt-stack-place') === 'inside',
             outline: !!readOption('opt-stack-outline'),
             pen: readOption('opt-stack-pen') || 'last'
         };
@@ -2172,17 +2176,43 @@
         var page = pageBox();
         if (page.w < 5 || page.h < 5) return;
         var box = { x: page.x, y: page.y, w: page.w, h: page.h };
-        var key = JSON.stringify([st.gen, st.params, st.seed, box]);
-        if (stackPatternCache.key !== key) {
-            stackPatternCache = {
-                key: key,
-                lines: Patterns.generate(st.gen, st.params, st.seed, box).lines
-            };
-        }
         var found = stackMask(st);
         var mask = found.mask;
-        var lines = stackPatternCache.lines;
-        if (mask) lines = Stack.hide(lines, mask, Patterns.rdp, 0.3);
+        // Inside the figure: keep what the figure covers instead of what it doesn't.
+        var keep = mask && st.inside ? mask.inside : null;
+        var hideMask = keep
+            ? {
+                  s: mask.s,
+                  bounds: { x: 0, y: 0, w: mask.W / mask.s, h: mask.H / mask.s },
+                  cut: function (x, y) {
+                      return !keep(x, y);
+                  }
+              }
+            : mask;
+        var lines;
+        if (st.gen === 'growth') {
+            // Growth grows around (or inside) the figure, so it needs no cutting.
+            var params = st.params;
+            if (mask) {
+                var test = function (x, y) {
+                    return !hideMask.cut(x, y);
+                };
+                params = Object.assign({}, params, {
+                    _mask: Growth.maskFrom(test, mask.W, mask.H, mask.s)
+                });
+            }
+            lines = Patterns.generate(st.gen, params, st.seed, box).lines;
+        } else {
+            var key = JSON.stringify([st.gen, st.params, st.seed, box]);
+            if (stackPatternCache.key !== key) {
+                stackPatternCache = {
+                    key: key,
+                    lines: Patterns.generate(st.gen, st.params, st.seed, box).lines
+                };
+            }
+            lines = stackPatternCache.lines;
+            if (mask) lines = Stack.hide(lines, hideMask, Patterns.rdp, 0.3);
+        }
         lines = Patterns.order(lines);
         // 'last' sits on the highest pen; it follows the pen count down.
         var pen = st.pen === 'last' ? 3 : parseInt(st.pen) || 0;
@@ -2260,6 +2290,7 @@
                     seed: stack.seed,
                     shape: readOption('opt-stack-shape'),
                     gap: readOption('opt-stack-gap'),
+                    place: readOption('opt-stack-place'),
                     outline: !!readOption('opt-stack-outline'),
                     pen: readOption('opt-stack-pen'),
                     reserve: !!readOption('opt-stack-reserve')
@@ -2314,6 +2345,7 @@
                 stack.seed = Math.abs(parseInt(saved.seed)) || 0;
                 if (saved.shape) $('opt-stack-shape').value = saved.shape;
                 if (saved.gap != null) setControlValue('opt-stack-gap', saved.gap);
+                if (saved.place) $('opt-stack-place').value = saved.place;
                 $('opt-stack-outline').checked = !!saved.outline;
                 if (saved.pen) $('opt-stack-pen').value = saved.pen;
                 if (saved.reserve != null) $('opt-stack-reserve').checked = !!saved.reserve;
@@ -2569,7 +2601,24 @@
         patternTimer = setTimeout(generatePattern, 80);
     }
 
-    function generatePattern() {
+    // Growth fills the letters (or the space around them) instead of being cut by them.
+    var growthFonts = {};
+    function growthParams(params) {
+        var ko = knockoutSettings();
+        if (!ko.on) return params;
+        if (!growthFonts[ko.font]) return null;
+        var m = Decor.makeMask(ko, pageBox(), canvasDim.widthMm, canvasDim.heightMm);
+        if (!m) return params;
+        var test = ko.inside
+            ? m.cut
+            : function (x, y) {
+                  return !m.cut(x, y);
+              };
+        return Object.assign({}, params, { _mask: Growth.maskFrom(test, m.W, m.H, m.s) });
+    }
+
+    // fromGrowth: a redraw as the growth pattern grows, not a change of the user's.
+    function generatePattern(fromGrowth) {
         if (mode !== 'pattern' || !paperReady || !canvasDim) return;
         clearTimeout(patternTimer);
         var t0 = performance.now();
@@ -2581,14 +2630,27 @@
             showNotice('The margin leaves no room to draw. Make it smaller.');
             return;
         }
+        var params = pattern.params[pattern.gen];
+        if (pattern.gen === 'growth') {
+            params = growthParams(params);
+            if (!params) {
+                var font = knockoutSettings().font;
+                Decor.loadFont(font).then(function () {
+                    growthFonts[font] = true;
+                    schedulePattern();
+                });
+                return;
+            }
+        }
         // One undo step per burst of changes, not one per slider tick.
-        if (liveGroups().length && Editor.initialized && t0 - lastSnapshotAt > 800) {
+        var mine = fromGrowth !== true;
+        if (mine && liveGroups().length && Editor.initialized && t0 - lastSnapshotAt > 800) {
             Editor.saveSnapshot();
         }
-        lastSnapshotAt = t0;
+        if (mine) lastSnapshotAt = t0;
         var res;
         try {
-            res = Patterns.generate(pattern.gen, pattern.params[pattern.gen], pattern.seed, box);
+            res = Patterns.generate(pattern.gen, params, pattern.seed, box);
         } catch (e) {
             console.error('Pattern error:', e);
             showNotice('That pattern could not be drawn: ' + (e.message || e));
@@ -2611,7 +2673,17 @@
         decorate(true);
     }
 
+    // Growth runs in the background; draw it again each time it has grown more.
+    function setupGrowth() {
+        Growth.onUpdate = function (progress, done) {
+            setProgress(done ? 0 : Math.max(2, Math.round(progress * 100)), 'Growing\u2026');
+            if (mode === 'pattern' && pattern.gen === 'growth') generatePattern(true);
+            else if (mode === 'photo' && stackSettings().on && stack.gen === 'growth') decorate(false);
+        };
+    }
+
     function setupPatterns() {
+        setupGrowth();
         loadPatternState();
         syncPatternUI();
         $('pattern-gens').addEventListener('click', function (e) {
