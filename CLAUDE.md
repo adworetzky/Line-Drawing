@@ -31,6 +31,8 @@ js/
                       photo generator `sketch` in Patterns (load after patterns.js)
   mosaic.js         — Mosaic style: Voronoi or triangle pieces, each hatched, stippled or ringed;
                       registered as the photo generator `mosaic` in Patterns (load after patterns.js)
+  growth.js         — Growth pattern: differential growth (one non-crossing loop per start), run in a
+                      Web Worker (the same file); registered as the pattern `growth`; masks via _mask
   depth.js          — Depth contours: level lines over a depth map; registered as the photo
                       generator `depth` in Patterns (load after ripple.js)
   photo.js          — Photo look (levels, contrast, saturation, sharpness, invert) applied to

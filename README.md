@@ -1,6 +1,6 @@
 # Line Drawing Studio
 
-A browser-based tool for pen plotter drawings. **Photo mode** turns a photograph into a plottable line drawing: contours, hand-drawn sketches, ripple rings, color layers, one-line drawings and stippling. **Pattern mode** generates drawings from scratch: flow fields, ridgelines, moiré rings, harmonographs, Truchet tiles and single-stroke lettering. Sizes are in millimeters (or inches), drawings can be split across up to four pens, and everything runs in the browser with no server.
+A browser-based tool for pen plotter drawings. **Photo mode** turns a photograph into a plottable line drawing: contours, hand-drawn sketches, ripple rings, color layers, one-line drawings and stippling. **Pattern mode** generates drawings from scratch: flow fields, ridgelines, moiré rings, harmonographs, Truchet tiles, coral-like growth and single-stroke lettering. Sizes are in millimeters (or inches), drawings can be split across up to four pens, and everything runs in the browser with no server.
 
 Plotter studio, which used to be a separate tool, now lives here as Pattern mode.
 
@@ -138,7 +138,9 @@ The look of PlotMaker (2021): every pen draws rows of lines across the photo, wa
 
 ## Pattern mode
 
-Generators: **Flow field**, **Ridgelines**, **Moiré rings**, **Harmonograph**, **Truchet tiles**, **Lettering** (single-stroke type), **Squiggle** and **Spiral**. Each has its own settings, a set of presets (such as Contour drift, Low hills, Moiré pair, Rose knot, Chord maze and Poster type) and a seed. **New seed** gives a fresh variation with the same settings.
+Generators: **Flow field**, **Ridgelines**, **Moiré rings**, **Harmonograph**, **Truchet tiles**, **Lettering** (single-stroke type), **Growth**, **Squiggle** and **Spiral**. Each has its own settings, a set of presets (such as Contour drift, Low hills, Moiré pair, Rose knot, Chord maze, Brain coral and Poster type) and a seed. **New seed** gives a fresh variation with the same settings.
+
+**Growth** grows one line that folds like coral (differential growth) until it fills the sheet, and it never crosses itself, so each starting point plots as one closed stroke. You watch it grow; a full A4 sheet takes about half a minute. Controls: line spacing, starting points, spacing variation, folding, and grow until full (stop early for a half-grown look). With **Text knockout** on, it grows inside the letters or around them, and under **Pattern behind** it grows around the figure or inside its cut-out.
 
 ## Pens and style
 
@@ -154,6 +156,7 @@ Generators: **Flow field**, **Ridgelines**, **Moiré rings**, **Harmonograph**, 
 A pattern from Pattern mode sits behind the photo drawing, and its lines stop at the figure so the figure reads as solid, like the "occult" plugin for vpype.
 
 - **Figure shape:** the cut-out from Remove background, or the outline of the drawing itself. It works best with Remove background on.
+- **Where:** behind the figure (the default), or inside it, so the pattern fills the figure instead.
 - **Gap around the figure** in mm, and an optional **outline** of the figure.
 - **Pen:** the pen the pattern is drawn with. **Keep this pen for the pattern only** (on by default) stops the figure's strokes from landing on that pen, so the pattern's color never shows up inside the figure. This applies when the drawing has 2 or more pens, outside color layers.
 
@@ -224,6 +227,7 @@ Line-Drawing/
 │   ├── photo.js        # Photo look: levels, contrast, saturation, sharpness, invert
 │   ├── lineart.js      # Runs the line-art models in models/ and the depth model
 │   ├── ripple.js       # Ripple rings and the ring-center tool
+│   ├── growth.js       # Growth pattern (differential growth, runs in a Web Worker)
 │   ├── mosaic.js       # Mosaic pieces and their styles
 │   ├── depth.js        # Depth contours
 │   ├── colorlayers.js  # Color layers and pen palettes
