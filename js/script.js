@@ -2262,6 +2262,12 @@
         var note;
         if (!mask) {
             note = 'No figure found yet, so the whole pattern shows.';
+        } else if (st.inside) {
+            note =
+                found.how === 'cutout'
+                    ? 'The pattern fills the cut-out from Remove background.'
+                    : 'The pattern fills the drawing\'s outline. For a cleaner edge, turn on ' +
+                      'Remove background in Source image.';
         } else if (mask.coverage > 0.85) {
             note =
                 'The figure covers almost the whole sheet, so little of the pattern shows. ' +
@@ -2676,9 +2682,13 @@
     // Growth runs in the background; draw it again each time it has grown more.
     function setupGrowth() {
         Growth.onUpdate = function (progress, done) {
+            var inPattern = mode === 'pattern' && pattern.gen === 'growth';
+            var behind = mode === 'photo' && stackSettings().on && stack.gen === 'growth';
+            // Nothing on screen uses it any more.
+            if (!inPattern && !behind) return Growth.stop();
             setProgress(done ? 0 : Math.max(2, Math.round(progress * 100)), 'Growing\u2026');
-            if (mode === 'pattern' && pattern.gen === 'growth') generatePattern(true);
-            else if (mode === 'photo' && stackSettings().on && stack.gen === 'growth') decorate(false);
+            if (inPattern) generatePattern(true);
+            else decorate(false);
         };
     }
 

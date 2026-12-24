@@ -191,7 +191,7 @@ const Growth = (function () {
         const cw = Math.ceil(box.w / cs) + 2;
         const ch = Math.ceil(box.h / cs) + 2;
         const cellStart = new Int32Array(cw * ch + 1);
-        let lastFrame = Date.now();
+        let lastFrame = 0;
         let still = 0;
         let prevN = X.length;
         for (let iter = 0; iter < 20000; iter++) {
@@ -375,9 +375,15 @@ const Growth = (function () {
         return m.W + 'x' + m.H + '@' + m.s + ':' + (h >>> 0);
     }
 
+    function stop() {
+        if (worker) worker.terminate();
+        worker = null;
+        job = null;
+    }
+
     function run(key, o) {
         if (job && job.key === key) return;
-        if (worker) worker.terminate();
+        stop();
         job = { key: key };
         const self = job;
         try {
@@ -452,7 +458,13 @@ const Growth = (function () {
         ]
     };
 
-    const api = { grow: grow, maskFrom: maskFrom, onUpdate: null, GENERATOR: GENERATOR };
+    const api = {
+        grow: grow,
+        maskFrom: maskFrom,
+        stop: stop,
+        onUpdate: null,
+        GENERATOR: GENERATOR
+    };
     return api;
 })();
 
