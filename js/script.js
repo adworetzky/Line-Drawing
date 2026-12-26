@@ -1275,9 +1275,7 @@
                     // Stray dots are always left out, so only speak up for a real cut.
                     if (pts.length < want * 0.9 && pts.length)
                         result.note =
-                            'Used ' +
-                            pts.length +
-                            ' dots: more would run together at this pen width and paper size.';
+                            'Used ' + pts.length + ' dots, the most that fit this pen';
                     return result;
                 });
         });
