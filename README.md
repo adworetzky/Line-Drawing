@@ -132,7 +132,7 @@ Contours and index lines are separate layers, so with two pens, **Split between 
 Under **Stippling (dots)**, turn on **One line**. The dots are spread by darkness, then joined into a single line that never crosses itself, so one pen goes down once and comes up once. Dark areas get tightly packed line, light areas a loose one, and clean white areas stay empty.
 
 - **Dots in the line:** 2,000 to 60,000. More dots give a closer likeness and a longer plot. If that many would run together at your pen width and paper size, fewer are used and a note says so.
-- **With 2 or more pens**, each pen draws one line of its own, shared out by **Split between pens**. Changing the pens joins the dots again.
+- **With 2 or more pens**, each pen draws its own line, shared out by **Split between pens**, and lifts only to skip another pen's area. **Take turns** keeps one unbroken line per pen. Changing the pens joins the dots again.
 - **Text knockout** and **Your SVG** cut the line where they cross it, so the pen lifts there.
 
 ### Color layers

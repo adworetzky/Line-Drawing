@@ -1227,19 +1227,45 @@
                 perPen[pick(j, p[0], p[1], 0)].push(p);
             });
             var lines = [];
+            // Does the way from a to b spend over 2 mm on ground that is another pen's?
+            function leaves(a, b, pen) {
+                var n = Math.floor(Math.hypot(b[0] - a[0], b[1] - a[1]));
+                var off = 0;
+                for (var i = 1; i < n; i++) {
+                    var t = i / n;
+                    if (pick(0, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 0) !== pen) off++;
+                }
+                return off > 2;
+            }
             return perPen
-                .reduce(function (before, own, pen) {
-                    return before.then(function () {
+                .reduce(function (last, own, pen) {
+                    return last.then(function () {
                         if (own.length < 2) return null;
+                        var before = lines.length;
                         return OneLine.call('tour', own, function (p) {
                             setProgress(60 + ((pen + p) / pens) * 35, 'Joining the dots...');
                         }).then(function (line) {
-                            line.pen = pen;
-                            lines.push(line);
+                            // Lift the pen instead of running through another pen's area.
+                            // Pens that take turns share the whole sheet, so theirs stay whole.
+                            var piece = [line[0]];
+                            for (var j = 1; j < line.length; j++) {
+                                if (penSplitMode() !== 'alt' && leaves(line[j - 1], line[j], pen)) {
+                                    lines.push(piece);
+                                    piece = [];
+                                }
+                                piece.push(line[j]);
+                            }
+                            lines.push(piece);
+                            lines.slice(before).forEach(function (l) {
+                                l.pen = pen;
+                            });
                         });
                     });
                 }, Promise.resolve())
                 .then(function () {
+                    lines = lines.filter(function (l) {
+                        return l.length > 1;
+                    });
                     var result = drawPolylines(lines, box, 1, 'One-line stipple', t0);
                     result.groups.forEach(function (g) {
                         g.children.forEach(function (p) {
