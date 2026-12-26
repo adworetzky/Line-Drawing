@@ -35,6 +35,8 @@ js/
                       Web Worker (the same file); registered as the pattern `growth`; masks via _mask
   depth.js          — Depth contours: level lines over a depth map; registered as the photo
                       generator `depth` in Patterns (load after ripple.js)
+  oneline.js        — One-line stipple (the One line switch under Stippling): relaxed dots joined by a
+                      short tour with no crossings, one line per pen, in a Web Worker (the same file)
   photo.js          — Photo look (levels, contrast, saturation, sharpness, invert) applied to
                       the photo before any style; script.js photoSource() also mirrors and turns
                       it and hands styles a canvas that stands in for the <img> (load before script.js)

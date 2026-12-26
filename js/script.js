@@ -875,7 +875,10 @@
         // Let the progress bar paint before the renderer starts its work.
         nextPaint()
             .then(function () {
-                if (renderMode === 'stippling') return LineRender.renderStippling(options);
+                if (renderMode === 'stippling')
+                    return readOption('opt-one-line')
+                        ? renderOneLine()
+                        : LineRender.renderStippling(options);
                 if (isPhotoGen(renderMode)) return renderWave(renderMode);
                 // Contour tracing needs OpenCV, which is only fetched once a photo is used.
                 if (typeof cv === 'undefined' || !cv.Mat) setProgress(3, 'Loading image tools...');
@@ -1189,6 +1192,79 @@
             });
     }
 
+    // Stippling with the dots joined into one line per pen (js/oneline.js).
+    function renderOneLine() {
+        var t0 = performance.now();
+        var dpi = canvasDim.dpi;
+        var k = dpi / 25.4;
+        var box = {
+            x: contentRect.x / k,
+            y: contentRect.y / k,
+            w: contentRect.w / k,
+            h: contentRect.h / k
+        };
+        if (box.w < 1 || box.h < 1) return Promise.reject(new Error('The photo is outside the margin'));
+        // About a million cells whatever the paper size.
+        var cell = Math.sqrt((box.w * box.h) / 1e6);
+        var W = Math.floor(box.w / cell);
+        var H = Math.floor(box.h / cell);
+        var darkAt = makeDarkFn($('c-input'), dpi, contentRect);
+        var dark = new Float32Array(W * H);
+        for (var v = 0; v < H; v++)
+            for (var u = 0; u < W; u++)
+                dark[u + v * W] = darkAt(box.x + (u + 0.5) * cell, box.y + (v + 0.5) * cell);
+        var want = readOption('opt-line-dots');
+        var dots = { W: W, H: H, dark: dark, cell: cell, pen: penWidthPx(dpi) / k, count: want };
+        return OneLine.call('dots', dots, function (p) {
+            setProgress(10 + p * 50, 'Placing the dots...');
+        }).then(function (pts) {
+            var pens = freePens().length;
+            var pick = Patterns.penPicker(pens, penSplitMode(), box, 1);
+            var perPen = [];
+            for (var i = 0; i < pens; i++) perPen.push([]);
+            pts.forEach(function (q, j) {
+                var p = [box.x + q[0] * cell, box.y + q[1] * cell];
+                perPen[pick(j, p[0], p[1], 0)].push(p);
+            });
+            var lines = [];
+            return perPen
+                .reduce(function (before, own, pen) {
+                    return before.then(function () {
+                        if (own.length < 2) return null;
+                        return OneLine.call('tour', own, function (p) {
+                            setProgress(60 + ((pen + p) / pens) * 35, 'Joining the dots...');
+                        }).then(function (line) {
+                            line.pen = pen;
+                            lines.push(line);
+                        });
+                    });
+                }, Promise.resolve())
+                .then(function () {
+                    var result = drawPolylines(lines, box, 1, 'One-line stipple', t0);
+                    result.groups.forEach(function (g) {
+                        g.children.forEach(function (p) {
+                            p.data.oneLine = true;
+                        });
+                    });
+                    // Stray dots are always left out, so only speak up for a real cut.
+                    if (pts.length < want * 0.9 && pts.length)
+                        result.note =
+                            'Used ' +
+                            pts.length +
+                            ' dots: more would run together at this pen width and paper size.';
+                    return result;
+                });
+        });
+    }
+
+    function hasOneLine() {
+        return liveGroups().some(function (g) {
+            return g.children.some(function (p) {
+                return p.data.oneLine;
+            });
+        });
+    }
+
     /**
      * Put polylines (in mm) on the canvas, one group per pen, each pen's lines in
      * plotting order. Returns a result like LineRender's.
@@ -1414,6 +1490,15 @@
         return out.length < pens ? out : [];
     }
 
+    // With a pattern behind, its pen can be kept for the pattern alone, so the
+    // figure is shared out over the other pens and none of it lands on that pen.
+    function freePens() {
+        var reserved = reservedPens();
+        var free = [];
+        for (var i = 0; i < penCount(); i++) if (reserved.indexOf(i) < 0) free.push(i);
+        return free;
+    }
+
     // Share the current drawing's lines between pens (or put them back in their own
     // layers with one pen). Works on any drawing, so a photo needn't be traced again.
     function applyPenSplit() {
@@ -1430,11 +1515,7 @@
                   h: contentRect.h / k
               }
             : { x: 0, y: 0, w: canvasDim.widthMm, h: canvasDim.heightMm };
-        // With a pattern behind, its pen can be kept for the pattern alone, so the
-        // figure is shared out over the other pens and none of it lands on that pen.
-        var reserved = reservedPens();
-        var free = [];
-        for (var fp = 0; fp < pens; fp++) if (reserved.indexOf(fp) < 0) free.push(fp);
+        var free = freePens();
         var basePick = Patterns.penPicker(
             free.length,
             penSplitMode(),
@@ -1460,6 +1541,10 @@
             if (pens > 1 && p.data.fixedPen != null) {
                 // The label and letter outlines stay with the pen they were made for.
                 key = Math.min(pens - 1, p.data.fixedPen);
+                label = 'Pen ' + (key + 1);
+            } else if (pens > 1 && p.data.oneLine) {
+                // Each pen already has its own line.
+                key = free[p.data.layer % free.length];
                 label = 'Pen ' + (key + 1);
             } else if (pens > 1) {
                 var c = p.bounds.center;
@@ -1525,6 +1610,9 @@
                 resplitPens();
             }
             scheduleAutoGenerate();
+        } else if (hasOneLine()) {
+            // One line per pen: new pens need the dots joined again.
+            generate();
         } else if (liveGroups().length) {
             resplitPens();
         }
@@ -4078,6 +4166,9 @@
         var wave = isPhotoGen(renderMode);
         if (renderMode === 'stippling') show($('stippling-options'));
         else hide($('stippling-options'));
+        var oneLine = readOption('opt-one-line');
+        $('dot-options').style.display = oneLine ? 'none' : '';
+        $('one-line-options').style.display = oneLine ? '' : 'none';
         if (traced) show($('contour-options'));
         else hide($('contour-options'));
         if (traced) show($('section-lines'));
@@ -4107,6 +4198,7 @@
     }
 
     function setupRenderModeToggle() {
+        $('opt-one-line').addEventListener('change', updateRenderModeUI);
         $('opt-render-mode').addEventListener('change', function () {
             // Sketch reads best with a bolder pen, like a felt-tip. Only
             // swap it in while the pen width is still the untouched default.

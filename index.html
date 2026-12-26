@@ -46,7 +46,8 @@
         <script src="./js/stack.js?v=st1" type="text/javascript"></script>
         <script src="./js/svgimport.js?v=sv1" type="text/javascript"></script>
         <script src="./js/cleanup.js?v=cl1" type="text/javascript"></script>
-        <script src="./js/script.js?v=gr2" defer></script>
+        <script src="./js/oneline.js?v=ol1" type="text/javascript"></script>
+        <script src="./js/script.js?v=ol1" defer></script>
     </head>
     <body>
         <!-- Loading overlay -->
@@ -467,6 +468,24 @@
 
                         <!-- Stippling options (hidden by default) -->
                         <div id="stippling-options" style="display: none">
+                            <div class="toggle-row">
+                                <label for="opt-one-line">One line</label>
+                                <label class="switch">
+                                    <input type="checkbox" id="opt-one-line" />
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                            <div id="one-line-options" style="display: none">
+                                <label class="control-label">
+                                    Dots in the line
+                                    <div class="slider-row">
+                                        <input type="range" id="opt-line-dots" min="2000" max="60000" value="40000" step="1000" />
+                                        <span class="slider-value" data-for="opt-line-dots">40000</span>
+                                    </div>
+                                </label>
+                                <span class="hint">Joins every dot into one line that never crosses itself. With 2 or more pens, each pen draws its own line.</span>
+                            </div>
+                            <div id="dot-options">
                             <label class="control-label">
                                 Dot density
                                 <div class="slider-row">
@@ -495,6 +514,7 @@
                                     <option value="uniform">Uniform</option>
                                 </select>
                             </label>
+                            </div>
                         </div>
 
                         <div id="contour-options">
